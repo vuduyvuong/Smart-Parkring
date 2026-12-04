@@ -44,7 +44,15 @@ const VEHICLE_FILTERS: { value: 'all' | VehicleType; label: string }[] = [
 ];
 
 export default function ParkingSlotsScreen() {
-  const { slots, updateSlotStatus, lockSlot, addNewSlot } = useParking();
+  const {
+    dataMode,
+    setDataMode,
+    liveStatus,
+    slots,
+    updateSlotStatus,
+    lockSlot,
+    addNewSlot,
+  } = useParking();
 
   const [selectedFloor, setSelectedFloor] = useState<string>('1');
   const [selectedStatus, setSelectedStatus] = useState<'all' | SlotStatus>('all');
@@ -91,17 +99,122 @@ export default function ParkingSlotsScreen() {
     setShowAddModal(false);
   };
 
+  if (dataMode === 'live') {
+    const capacity = Math.max(1, liveStatus.capacity);
+    const liveSlots = Array.from({ length: capacity }, (_, idx) => ({
+      index: idx + 1,
+      code: `S${(idx + 1).toString().padStart(2, '0')}`,
+      occupied: liveStatus.hasReceivedStatus && idx < liveStatus.occupied,
+    }));
+
+    return (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}>
+        <View style={styles.topHeaderRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>Bãi đỗ xe Live (ESP32)</Text>
+            <Text style={styles.subtitle}>
+              Dữ liệu trực tiếp từ topic smartparking/status (Capacity: {capacity})
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => setDataMode('demo')}
+            style={styles.demoSwitchBtn}>
+            <Text style={styles.demoSwitchBtnText}>🧪 Xem 300 slot Demo</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.liveSummaryRow}>
+          <View style={styles.liveSummaryCard}>
+            <Text style={styles.liveSummaryLabel}>Capacity</Text>
+            <Text style={styles.liveSummaryVal}>{liveStatus.capacity}</Text>
+          </View>
+          <View style={styles.liveSummaryCard}>
+            <Text style={styles.liveSummaryLabel}>Occupied</Text>
+            <Text style={[styles.liveSummaryVal, { color: '#dc2626' }]}>
+              {liveStatus.hasReceivedStatus ? liveStatus.occupied : '--'}
+            </Text>
+          </View>
+          <View style={styles.liveSummaryCard}>
+            <Text style={styles.liveSummaryLabel}>Available</Text>
+            <Text style={[styles.liveSummaryVal, { color: '#16a34a' }]}>
+              {liveStatus.hasReceivedStatus ? liveStatus.available : '--'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.filterHeaderRow}>
+            <Text style={styles.sectionTitle}>Mô phỏng sức chứa {capacity} chỗ</Text>
+            <Text style={styles.showingCount}>
+              {liveStatus.updatedTimeText
+                ? `Lúc ${liveStatus.updatedTimeText}`
+                : 'Chờ dữ liệu'}
+            </Text>
+          </View>
+
+          <Text style={styles.liveHintText}>
+            ESP32 hiện gửi tổng số xe đang đỗ (occupied) và số chỗ trống (available) qua smartparking/status, không phân tách vị trí từng cảm biến ô riêng lẻ.
+          </Text>
+
+          <View style={styles.slotsGrid}>
+            {liveSlots.map((item) => {
+              const bg = !liveStatus.hasReceivedStatus
+                ? '#94a3b8'
+                : item.occupied
+                  ? '#ef4444'
+                  : '#22c55e';
+              const statusLabel = !liveStatus.hasReceivedStatus
+                ? 'Chờ MQTT'
+                : item.occupied
+                  ? 'Occupied'
+                  : 'Available';
+
+              return (
+                <View
+                  key={item.code}
+                  style={[styles.slotTile, styles.liveSlotTile, { backgroundColor: bg }]}>
+                  <Text style={styles.slotFloorTag}>ESP32</Text>
+                  <Text style={styles.slotNumberText}>{item.code}</Text>
+                  <Text style={styles.slotPlateText} numberOfLines={1}>
+                    {statusLabel}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      </ScrollView>
+    );
+  }
+
   return (
     <ScrollView
       style={styles.scroll}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
+      <View style={styles.demoBanner}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.demoBannerTitle}>🧪 Chế độ Demo — 300 slot giả lập</Text>
+          <Text style={styles.demoBannerSub}>
+            Dữ liệu cục bộ dùng để test UI, tách biệt với ESP32 thật.
+          </Text>
+        </View>
+        <Pressable
+          onPress={() => setDataMode('live')}
+          style={styles.backToLiveBtn}>
+          <Text style={styles.backToLiveBtnText}>📡 Về Live</Text>
+        </Pressable>
+      </View>
+
       {/* Header Row */}
       <View style={styles.topHeaderRow}>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>Parking Slot Management</Text>
           <Text style={styles.subtitle}>
-            Manage and monitor all parking slots
+            Manage and monitor all parking slots (Demo)
           </Text>
         </View>
         <Pressable
@@ -750,5 +863,81 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#111827',
     backgroundColor: '#f9fafb',
+  },
+  demoSwitchBtn: {
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fcd34d',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+  },
+  demoSwitchBtnText: {
+    color: '#92400e',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  liveSummaryRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  liveSummaryCard: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    alignItems: 'center',
+    gap: 4,
+  },
+  liveSummaryLabel: {
+    fontSize: 12,
+    color: '#6b7280',
+    fontWeight: '600',
+  },
+  liveSummaryVal: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#111827',
+  },
+  liveHintText: {
+    fontSize: 12,
+    color: '#6b7280',
+    lineHeight: 17,
+  },
+  liveSlotTile: {
+    width: '31%',
+    minHeight: 76,
+  },
+  demoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#fffbeb',
+    borderWidth: 1,
+    borderColor: '#fde68a',
+    borderRadius: 12,
+    padding: 12,
+  },
+  demoBannerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#92400e',
+  },
+  demoBannerSub: {
+    fontSize: 11,
+    color: '#b45309',
+  },
+  backToLiveBtn: {
+    backgroundColor: '#2563eb',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  backToLiveBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

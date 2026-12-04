@@ -18,25 +18,28 @@ interface DrawerMenuItem {
   iconText: string;
   route: '/' | '/check-in' | '/check-out' | '/slots' | '/explore';
   moreSection?: MoreSectionType;
+  demoOnly?: boolean;
 }
 
 const SIDEBAR_ITEMS: DrawerMenuItem[] = [
   { label: 'Dashboard', iconText: '📊', route: '/' },
-  { label: 'Check-In', iconText: '📥', route: '/check-in' },
-  { label: 'Check-Out', iconText: '📤', route: '/check-out' },
   { label: 'Parking Slots', iconText: '🅿️', route: '/slots' },
-  { label: 'Bookings', iconText: '📅', route: '/explore', moreSection: 'bookings' },
-  { label: 'Revenue', iconText: '💲', route: '/explore', moreSection: 'revenue' },
-  { label: 'Analytics', iconText: '📈', route: '/explore', moreSection: 'analytics' },
-  { label: 'Users', iconText: '👥', route: '/explore', moreSection: 'users' },
-  { label: 'Exceptions', iconText: '⚠️', route: '/explore', moreSection: 'exceptions' },
-  { label: 'Settings', iconText: '⚙️', route: '/explore', moreSection: 'settings' },
+  { label: 'Check-In (Demo)', iconText: '📥', route: '/check-in', demoOnly: true },
+  { label: 'Check-Out (Demo)', iconText: '📤', route: '/check-out', demoOnly: true },
+  { label: 'Bookings (Demo)', iconText: '📅', route: '/explore', moreSection: 'bookings', demoOnly: true },
+  { label: 'Revenue (Demo)', iconText: '💲', route: '/explore', moreSection: 'revenue', demoOnly: true },
+  { label: 'Analytics (Demo)', iconText: '📈', route: '/explore', moreSection: 'analytics', demoOnly: true },
+  { label: 'Users (Demo)', iconText: '👥', route: '/explore', moreSection: 'users', demoOnly: true },
+  { label: 'Alerts / Exceptions', iconText: '⚠️', route: '/explore', moreSection: 'exceptions' },
+  { label: 'MQTT & Settings', iconText: '⚙️', route: '/explore', moreSection: 'settings' },
 ];
 
 export function ParkingHeader() {
   const insets = useSafeAreaInsets();
   const pathname = usePathname();
   const {
+    dataMode,
+    setDataMode,
     isDrawerOpen,
     setIsDrawerOpen,
     activeMoreSection,
@@ -47,7 +50,12 @@ export function ParkingHeader() {
     sessions,
     bookings,
     resolveException,
+    hardwareEvents,
+    hardwareAlerts,
+    liveSessions,
+    acknowledgeHardwareAlert,
     mqttConnected,
+    mqttConnectionState,
     reconnectMqtt,
   } = useParking();
 
@@ -55,6 +63,12 @@ export function ParkingHeader() {
   const [showNotifications, setShowNotifications] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [supportToast, setSupportToast] = useState(false);
+
+  const unreadLiveAlerts = hardwareAlerts.filter(
+    (a) => a.active || !a.acknowledged,
+  );
+  const notificationCount =
+    dataMode === 'live' ? unreadLiveAlerts.length : exceptions.length;
 
   const getHeaderTitle = () => {
     if (pathname === '/check-in') return 'Vehicle Check-In';
@@ -64,7 +78,7 @@ export function ParkingHeader() {
       const found = SIDEBAR_ITEMS.find((i) => i.moreSection === activeMoreSection);
       return found ? found.label : 'Management Hub';
     }
-    return 'Dashboard';
+    return dataMode === 'live' ? 'Live ESP32 Monitor' : 'Dashboard (Demo)';
   };
 
   const handleNavigate = (item: DrawerMenuItem) => {
@@ -82,23 +96,109 @@ export function ParkingHeader() {
     return pathname === item.route;
   };
 
-  const filteredSessions = searchQuery.trim()
-    ? sessions.filter(
-        (s) =>
-          s.vehicle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          s.id.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          s.slot.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : [];
+  const handleMqttBadgePress = () => {
+    if (mqttConnectionState === 'unconfigured') {
+      setActiveMoreSection('settings');
+      router.navigate('/explore' as never);
+      return;
+    }
+    reconnectMqtt();
+  };
 
-  const filteredBookings = searchQuery.trim()
-    ? bookings.filter(
-        (b) =>
-          b.customer.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          b.vehicle.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          b.id.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : [];
+  const getMqttPillConfig = () => {
+    if (mqttConnected) {
+      return {
+        bg: '#dcfce7',
+        dot: '#16a34a',
+        text: '#15803d',
+        label: 'HiveMQ',
+      };
+    }
+    if (mqttConnectionState === 'unconfigured') {
+      return {
+        bg: '#fef3c7',
+        dot: '#d97706',
+        text: '#b45309',
+        label: 'Setup WS',
+      };
+    }
+    if (
+      mqttConnectionState === 'connecting' ||
+      mqttConnectionState === 'reconnecting'
+    ) {
+      return {
+        bg: '#dbeafe',
+        dot: '#2563eb',
+        text: '#1d4ed8',
+        label: 'Connecting',
+      };
+    }
+    return {
+      bg: '#fee2e2',
+      dot: '#ef4444',
+      text: '#b91c1c',
+      label: 'MQTT Off',
+    };
+  };
+
+  const mqttPill = getMqttPillConfig();
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredLiveEvents =
+    dataMode === 'live' && normalizedQuery
+      ? hardwareEvents.filter(
+          (e) =>
+            e.event.toLowerCase().includes(normalizedQuery) ||
+            e.label.toLowerCase().includes(normalizedQuery) ||
+            (e.uid && e.uid.toLowerCase().includes(normalizedQuery)),
+        )
+      : [];
+
+  const filteredLiveAlerts =
+    dataMode === 'live' && normalizedQuery
+      ? hardwareAlerts.filter(
+          (a) =>
+            a.title.toLowerCase().includes(normalizedQuery) ||
+            a.message.toLowerCase().includes(normalizedQuery),
+        )
+      : [];
+
+  const filteredLiveSessions =
+    dataMode === 'live' && normalizedQuery
+      ? liveSessions.filter(
+          (s) =>
+            s.uid.toLowerCase().includes(normalizedQuery) ||
+            s.status.toLowerCase().includes(normalizedQuery),
+        )
+      : [];
+
+  const filteredSessions =
+    dataMode === 'demo' && normalizedQuery
+      ? sessions.filter(
+          (s) =>
+            s.vehicle.toLowerCase().includes(normalizedQuery) ||
+            s.id.toLowerCase().includes(normalizedQuery) ||
+            s.slot.toLowerCase().includes(normalizedQuery),
+        )
+      : [];
+
+  const filteredBookings =
+    dataMode === 'demo' && normalizedQuery
+      ? bookings.filter(
+          (b) =>
+            b.customer.toLowerCase().includes(normalizedQuery) ||
+            b.vehicle.toLowerCase().includes(normalizedQuery) ||
+            b.id.toLowerCase().includes(normalizedQuery),
+        )
+      : [];
+
+  const totalSearchResults =
+    dataMode === 'live'
+      ? filteredLiveEvents.length +
+        filteredLiveAlerts.length +
+        filteredLiveSessions.length
+      : filteredSessions.length + filteredBookings.length;
 
   return (
     <>
@@ -118,16 +218,16 @@ export function ParkingHeader() {
               <Text style={styles.brandP}>P</Text>
             </View>
 
-            <View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <Text style={styles.brandSub}>ParkingPro</Text>
                 <Pressable
-                  onPress={() => reconnectMqtt()}
+                  onPress={handleMqttBadgePress}
                   style={{
                     flexDirection: 'row',
                     alignItems: 'center',
                     gap: 3,
-                    backgroundColor: mqttConnected ? '#dcfce7' : '#fee2e2',
+                    backgroundColor: mqttPill.bg,
                     paddingHorizontal: 6,
                     paddingVertical: 1,
                     borderRadius: 4,
@@ -137,16 +237,36 @@ export function ParkingHeader() {
                       width: 6,
                       height: 6,
                       borderRadius: 3,
-                      backgroundColor: mqttConnected ? '#16a34a' : '#ef4444',
+                      backgroundColor: mqttPill.dot,
                     }}
                   />
                   <Text
                     style={{
                       fontSize: 9,
                       fontWeight: '700',
-                      color: mqttConnected ? '#15803d' : '#b91c1c',
+                      color: mqttPill.text,
                     }}>
-                    {mqttConnected ? 'HiveMQ' : 'MQTT Off'}
+                    {mqttPill.label}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    setDataMode(dataMode === 'live' ? 'demo' : 'live')
+                  }
+                  style={{
+                    backgroundColor:
+                      dataMode === 'live' ? '#eff6ff' : '#fef3c7',
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                    borderRadius: 4,
+                  }}>
+                  <Text
+                    style={{
+                      fontSize: 9,
+                      fontWeight: '700',
+                      color: dataMode === 'live' ? '#1d4ed8' : '#b45309',
+                    }}>
+                    {dataMode === 'live' ? 'LIVE' : 'DEMO'}
                   </Text>
                 </Pressable>
               </View>
@@ -171,9 +291,9 @@ export function ParkingHeader() {
               onPress={() => setShowNotifications(true)}
               style={styles.iconBtn}>
               <Text style={styles.iconText}>🔔</Text>
-              {exceptions.length > 0 && (
+              {notificationCount > 0 && (
                 <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{exceptions.length}</Text>
+                  <Text style={styles.badgeText}>{notificationCount}</Text>
                 </View>
               )}
             </Pressable>
@@ -188,7 +308,7 @@ export function ParkingHeader() {
           </View>
         </View>
 
-        {/* Expandable Search Input ("Search vehicles, bookings...") */}
+        {/* Expandable Search Input */}
         {showSearchBar && (
           <View style={styles.searchWrap}>
             <View style={styles.searchInputRow}>
@@ -196,7 +316,11 @@ export function ParkingHeader() {
               <TextInput
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="Search vehicles, bookings..."
+                placeholder={
+                  dataMode === 'live'
+                    ? 'Tìm UID thẻ RFID, sự kiện ESP32...'
+                    : 'Search vehicles, bookings...'
+                }
                 placeholderTextColor="#9ca3af"
                 style={styles.searchInput}
               />
@@ -207,46 +331,111 @@ export function ParkingHeader() {
               )}
             </View>
 
-            {searchQuery.trim().length > 0 && (
+            {normalizedQuery.length > 0 && (
               <View style={styles.searchResultsBox}>
                 <Text style={styles.searchResultHeading}>
-                  Results ({filteredSessions.length + filteredBookings.length})
+                  Results ({totalSearchResults})
                 </Text>
-                {filteredSessions.map((s) => (
-                  <Pressable
-                    key={s.id}
-                    onPress={() => {
-                      setShowSearchBar(false);
-                      router.navigate('/check-out' as never);
-                    }}
-                    style={styles.searchResultItem}>
-                    <Text style={styles.searchResultPrimary}>
-                      🚗 {s.vehicle} ({s.id})
-                    </Text>
-                    <Text style={styles.searchResultSecondary}>
-                      Slot {s.slot} • {s.status}
-                    </Text>
-                  </Pressable>
-                ))}
-                {filteredBookings.map((b) => (
-                  <Pressable
-                    key={b.id}
-                    onPress={() => {
-                      setShowSearchBar(false);
-                      setActiveMoreSection('bookings');
-                      router.navigate('/explore' as never);
-                    }}
-                    style={styles.searchResultItem}>
-                    <Text style={styles.searchResultPrimary}>
-                      📅 {b.customer} — {b.vehicle}
-                    </Text>
-                    <Text style={styles.searchResultSecondary}>
-                      {b.id} • Slot {b.slot} • {b.status}
-                    </Text>
-                  </Pressable>
-                ))}
-                {filteredSessions.length === 0 && filteredBookings.length === 0 && (
-                  <Text style={styles.noResultText}>No matching vehicles or bookings</Text>
+
+                {dataMode === 'live' ? (
+                  <>
+                    {filteredLiveSessions.slice(0, 4).map((ses) => (
+                      <Pressable
+                        key={ses.id}
+                        onPress={() => {
+                          setShowSearchBar(false);
+                          router.navigate('/' as never);
+                        }}
+                        style={styles.searchResultItem}>
+                        <Text style={styles.searchResultPrimary}>
+                          🚘 Xe UID: {ses.uid} ({ses.status === 'Active' ? 'Đang gửi' : 'Đã ra'})
+                        </Text>
+                        <Text style={styles.searchResultSecondary}>
+                          {ses.durationText} • {ses.fee.toLocaleString('vi-VN')} {ses.currency}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {filteredLiveEvents.slice(0, 6).map((evt) => (
+                      <Pressable
+                        key={evt.id}
+                        onPress={() => {
+                          setShowSearchBar(false);
+                          router.navigate('/' as never);
+                        }}
+                        style={styles.searchResultItem}>
+                        <Text style={styles.searchResultPrimary}>
+                          📡 {evt.label} ({evt.event})
+                        </Text>
+                        <Text style={styles.searchResultSecondary}>
+                          {evt.uid ? `UID: ${evt.uid} • ` : ''}
+                          {evt.timeText}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {filteredLiveAlerts.slice(0, 4).map((alt) => (
+                      <Pressable
+                        key={alt.id}
+                        onPress={() => {
+                          setShowSearchBar(false);
+                          setActiveMoreSection('exceptions');
+                          router.navigate('/explore' as never);
+                        }}
+                        style={styles.searchResultItem}>
+                        <Text style={styles.searchResultPrimary}>
+                          🚨 {alt.title}
+                        </Text>
+                        <Text style={styles.searchResultSecondary}>
+                          {alt.timeText} • {alt.active ? 'Đang cảnh báo' : 'Đã an toàn'}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {totalSearchResults === 0 && (
+                      <Text style={styles.noResultText}>
+                        Không tìm thấy sự kiện hoặc cảnh báo phù hợp
+                      </Text>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {filteredSessions.map((s) => (
+                      <Pressable
+                        key={s.id}
+                        onPress={() => {
+                          setShowSearchBar(false);
+                          router.navigate('/check-out' as never);
+                        }}
+                        style={styles.searchResultItem}>
+                        <Text style={styles.searchResultPrimary}>
+                          🚗 {s.vehicle} ({s.id})
+                        </Text>
+                        <Text style={styles.searchResultSecondary}>
+                          Slot {s.slot} • {s.status}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {filteredBookings.map((b) => (
+                      <Pressable
+                        key={b.id}
+                        onPress={() => {
+                          setShowSearchBar(false);
+                          setActiveMoreSection('bookings');
+                          router.navigate('/explore' as never);
+                        }}
+                        style={styles.searchResultItem}>
+                        <Text style={styles.searchResultPrimary}>
+                          📅 {b.customer} — {b.vehicle}
+                        </Text>
+                        <Text style={styles.searchResultSecondary}>
+                          {b.id} • Slot {b.slot} • {b.status}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {totalSearchResults === 0 && (
+                      <Text style={styles.noResultText}>
+                        No matching vehicles or bookings
+                      </Text>
+                    )}
+                  </>
                 )}
               </View>
             )}
@@ -254,7 +443,7 @@ export function ParkingHeader() {
         )}
       </View>
 
-      {/* ParkingPro Dark Sidebar Drawer Modal (Matches Figma `mq` Sidebar) */}
+      {/* ParkingPro Dark Sidebar Drawer Modal */}
       <Modal
         visible={isDrawerOpen}
         transparent
@@ -264,7 +453,10 @@ export function ParkingHeader() {
           <View
             style={[
               styles.drawerPanel,
-              { paddingTop: Math.max(insets.top + 8, 24), paddingBottom: Math.max(insets.bottom + 12, 20) },
+              {
+                paddingTop: Math.max(insets.top + 8, 24),
+                paddingBottom: Math.max(insets.bottom + 12, 20),
+              },
             ]}>
             {/* Sidebar Header */}
             <View style={styles.drawerHeader}>
@@ -274,7 +466,9 @@ export function ParkingHeader() {
                 </View>
                 <View>
                   <Text style={styles.drawerBrandTitle}>ParkingPro</Text>
-                  <Text style={styles.drawerBrandSubtitle}>Management System</Text>
+                  <Text style={styles.drawerBrandSubtitle}>
+                    {dataMode === 'live' ? 'Live ESP32 MQTT' : 'Demo Simulation'}
+                  </Text>
                 </View>
               </View>
               <Pressable
@@ -306,10 +500,10 @@ export function ParkingHeader() {
                       ]}>
                       {item.label}
                     </Text>
-                    {item.label === 'Exceptions' && exceptions.length > 0 && (
+                    {item.moreSection === 'exceptions' && notificationCount > 0 && (
                       <View style={styles.drawerExceptionPill}>
                         <Text style={styles.drawerExceptionText}>
-                          {exceptions.length}
+                          {notificationCount}
                         </Text>
                       </View>
                     )}
@@ -344,7 +538,7 @@ export function ParkingHeader() {
         </View>
       </Modal>
 
-      {/* Notifications Modal (Exception alerts) */}
+      {/* Notifications Modal */}
       <Modal
         visible={showNotifications}
         transparent
@@ -354,14 +548,64 @@ export function ParkingHeader() {
           <View style={styles.sheetCard}>
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>
-                Notifications ({exceptions.length} Active)
+                {dataMode === 'live'
+                  ? `Cảnh báo ESP32 (${notificationCount})`
+                  : `Notifications (${exceptions.length} Active)`}
               </Text>
               <Pressable onPress={() => setShowNotifications(false)}>
                 <Text style={styles.sheetClose}>Close</Text>
               </Pressable>
             </View>
 
-            {exceptions.length === 0 ? (
+            {dataMode === 'live' ? (
+              hardwareAlerts.length === 0 ? (
+                <View style={styles.emptyNotif}>
+                  <Text style={styles.emptyNotifText}>
+                    Chưa có cảnh báo môi trường từ smartparking/alert.
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={{ gap: 10 }}>
+                  {hardwareAlerts.map((alt) => (
+                    <View key={alt.id} style={styles.notifItem}>
+                      <View style={styles.notifLeft}>
+                        <View style={styles.notifTopRow}>
+                          <Text style={styles.notifId}>{alt.alertType}</Text>
+                          <View
+                            style={[
+                              styles.severityTag,
+                              {
+                                backgroundColor: alt.active ? '#fee2e2' : '#dcfce7',
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.severityTagText,
+                                {
+                                  color: alt.active ? '#b91c1c' : '#15803d',
+                                },
+                              ]}>
+                              {alt.active ? alt.severity : 'Cleared'}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.notifType}>{alt.title}</Text>
+                        <Text style={styles.notifMeta}>
+                          {alt.message} • {alt.timeText}
+                        </Text>
+                      </View>
+                      {!alt.acknowledged && (
+                        <Pressable
+                          onPress={() => acknowledgeHardwareAlert(alt.id)}
+                          style={styles.resolveMiniBtn}>
+                          <Text style={styles.resolveMiniBtnText}>Xác nhận</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  ))}
+                </ScrollView>
+              )
+            ) : exceptions.length === 0 ? (
               <View style={styles.emptyNotif}>
                 <Text style={styles.emptyNotifText}>
                   All exception alerts have been resolved!
@@ -412,7 +656,7 @@ export function ParkingHeader() {
         </View>
       </Modal>
 
-      {/* My Account Modal (John Admin / Administrator) */}
+      {/* My Account Modal */}
       <Modal
         visible={showAccountMenu}
         transparent
@@ -453,7 +697,7 @@ export function ParkingHeader() {
                 router.navigate('/explore' as never);
               }}
               style={styles.accountMenuItem}>
-              <Text style={styles.accountMenuItemText}>⚙️ Settings</Text>
+              <Text style={styles.accountMenuItemText}>⚙️ MQTT & Settings</Text>
             </Pressable>
 
             <View style={styles.accountDivider} />
@@ -817,6 +1061,7 @@ const styles = StyleSheet.create({
   emptyNotifText: {
     color: '#6b7280',
     fontSize: 14,
+    textAlign: 'center',
   },
   notifItem: {
     flexDirection: 'row',
@@ -839,7 +1084,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   notifId: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
     color: '#374151',
   },

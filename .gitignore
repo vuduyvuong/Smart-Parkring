@@ -32,6 +32,15 @@ yarn-error.*
 
 # local env files
 .env*.local
+.env
+backend/.env
+
+# Firebase credentials (never commit)
+backend/serviceAccountKey.json
+*firebase-adminsdk*.json
+
+# backend dependencies
+backend/node_modules/
 
 # typescript
 *.tsbuildinfo

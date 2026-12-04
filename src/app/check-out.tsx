@@ -145,7 +145,9 @@ export default function CheckOutScreen() {
       {/* Title */}
       <View style={styles.headerBlock}>
         <Text style={styles.title}>Vehicle Check-Out</Text>
-        <Text style={styles.subtitle}>Process payment and exit management</Text>
+        <Text style={styles.subtitle}>
+          Process payment and exit management (Demo — chưa nối lệnh MQTT xuống ESP32)
+        </Text>
       </View>
 
       {/* Find Parking Session Card (Matches Figma `Qce`) */}

@@ -98,7 +98,7 @@ export default function CheckInScreen() {
       <View style={styles.headerBlock}>
         <Text style={styles.title}>Vehicle Check-In</Text>
         <Text style={styles.subtitle}>
-          Manual vehicle entry and parking slot assignment
+          Manual vehicle entry and parking slot assignment (Demo — chưa nối lệnh MQTT xuống ESP32)
         </Text>
       </View>
 

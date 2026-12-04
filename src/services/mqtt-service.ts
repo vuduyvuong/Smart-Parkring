@@ -1,18 +1,25 @@
-import mqtt from "mqtt";
+import mqtt, { MqttClient } from "mqtt";
 
 export interface MQTTConfig {
   host: string;
-  port: number;
-  protocol: "ws" | "wss" | "tcp";
+  /** Cổng MQTT TCP mà ESP32 sử dụng (mặc định 1883, chỉ để hiển thị tham chiếu). */
+  tcpPort: number;
+  /**
+   * Cổng WebSocket của HiveMQ Docker dùng cho Mobile App / Web.
+   * Để null khi chưa xác nhận cấu hình Docker (không tự mặc định 8080 hay tự đổi 1883).
+   */
+  wsPort: number | null;
+  wsPath: string;
+  protocol: "ws" | "wss";
   username?: string;
   password?: string;
 }
 
 export const DEFAULT_MQTT_CONFIG: MQTTConfig = {
-  host: "172.20.10.2",
-  port: 1883,
-  // Trong môi trường React Native / Mobile / Expo, MQTT qua WebSocket (ws://) thường được broker HiveMQ mở ở port 8000/8083 hoặc 1883
-  // Hỗ trợ fallback ws://172.20.10.2:8083/mqtt hoặc ws://172.20.10.2:1883
+  host: "192.168.137.1",
+  tcpPort: 1883,
+  wsPort: 8000,
+  wsPath: "/mqtt",
   protocol: "ws",
 };
 
@@ -25,64 +32,135 @@ export const MQTT_TOPICS = [
 
 export type MQTTTopic = (typeof MQTT_TOPICS)[number];
 
+export type MQTTConnectionState =
+  | "unconfigured"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "error";
+
 export interface MQTTMessagePayload {
   topic: string;
-  data: any;
+  data: unknown;
+  raw: string;
+  receivedAt: string;
   timestamp: string;
 }
 
 type MessageHandler = (payload: MQTTMessagePayload) => void;
-type ConnectionStatusHandler = (connected: boolean, statusText: string) => void;
+type ConnectionStatusHandler = (
+  connected: boolean,
+  statusText: string,
+  state: MQTTConnectionState,
+) => void;
+
+export function buildMqttBrokerUrl(config: MQTTConfig): string | null {
+  const host = config.host.trim();
+  const wsPort = config.wsPort;
+
+  if (
+    !host ||
+    wsPort === null ||
+    !Number.isInteger(wsPort) ||
+    wsPort < 1 ||
+    wsPort > 65535
+  ) {
+    return null;
+  }
+
+  const trimmedPath = config.wsPath.trim();
+  const normalizedPath = !trimmedPath
+    ? ""
+    : trimmedPath.startsWith("/")
+      ? trimmedPath
+      : `/${trimmedPath}`;
+
+  return `${config.protocol}://${host}:${wsPort}${normalizedPath}`;
+}
 
 class MQTTService {
-  private client: mqtt.MqttClient | null = null;
+  private client: MqttClient | null = null;
   private messageListeners: MessageHandler[] = [];
   private statusListeners: ConnectionStatusHandler[] = [];
   private isConnected: boolean = false;
-  private currentHost: string = DEFAULT_MQTT_CONFIG.host;
-  private currentPort: number = DEFAULT_MQTT_CONFIG.port;
+  private connectionState: MQTTConnectionState = "unconfigured";
+  private statusText: string =
+    "Chưa cấu hình cổng WebSocket HiveMQ (TCP ESP32: 1883). Vào Settings để nhập WS Port.";
+  private currentConfig: MQTTConfig = { ...DEFAULT_MQTT_CONFIG };
 
-  public connect(config: Partial<MQTTConfig> = {}) {
-    const host = config.host || this.currentHost;
-    const port = config.port || this.currentPort;
-    this.currentHost = host;
-    this.currentPort = port;
-
-    // Disconnect client cũ nếu có
+  private cleanupClient() {
     if (this.client) {
       try {
+        this.client.removeAllListeners();
         this.client.end(true);
       } catch (err) {
-        console.warn("Error closing existing MQTT client:", err);
+        console.warn("[MQTT] Error closing existing client:", err);
       }
+      this.client = null;
+    }
+  }
+
+  public connect(config: Partial<MQTTConfig> = {}): boolean {
+    const nextConfig: MQTTConfig = {
+      host: "host" in config ? (config.host ?? "").trim() : this.currentConfig.host,
+      tcpPort:
+        "tcpPort" in config && typeof config.tcpPort === "number"
+          ? config.tcpPort
+          : this.currentConfig.tcpPort,
+      wsPort:
+        "wsPort" in config ? (config.wsPort ?? null) : this.currentConfig.wsPort,
+      wsPath:
+        "wsPath" in config ? (config.wsPath ?? "") : this.currentConfig.wsPath,
+      protocol:
+        "protocol" in config && config.protocol
+          ? config.protocol
+          : this.currentConfig.protocol,
+      username:
+        "username" in config ? config.username : this.currentConfig.username,
+      password:
+        "password" in config ? config.password : this.currentConfig.password,
+    };
+
+    this.currentConfig = nextConfig;
+    this.cleanupClient();
+
+    const brokerUrl = buildMqttBrokerUrl(nextConfig);
+    if (!brokerUrl) {
+      this.isConnected = false;
+      this.connectionState = "unconfigured";
+      const missingMsg = !nextConfig.host
+        ? "Chưa nhập địa chỉ IP MQTT Broker."
+        : "Chưa cấu hình cổng WebSocket HiveMQ (TCP ESP32: 1883). Vào Settings để nhập WS Port.";
+      this.notifyStatus(false, missingMsg, "unconfigured");
+      return false;
     }
 
-    // Xây dựng URL kết nối
-    // Nếu thiết bị chạy Expo Go trên iOS/Android, giao thức WebSocket ws:// được hỗ trợ chuẩn
-    const brokerUrl = `ws://${host}:${port === 1883 ? 8083 : port}/mqtt`;
-
-    this.notifyStatus(false, `Connecting to HiveMQ (${host}:${port})...`);
+    this.isConnected = false;
+    this.notifyStatus(false, `Đang kết nối ${brokerUrl}...`, "connecting");
 
     try {
       const clientId = `smartparking_app_${Math.random().toString(16).substring(2, 8)}`;
 
-      this.client = mqtt.connect(brokerUrl, {
+      const client = mqtt.connect(brokerUrl, {
         clientId,
         clean: true,
         connectTimeout: 5000,
         reconnectPeriod: 4000,
-        username: config.username || undefined,
-        password: config.password || undefined,
+        username: nextConfig.username?.trim() || undefined,
+        password: nextConfig.password?.trim() || undefined,
       });
 
-      this.client.on("connect", () => {
+      this.client = client;
+
+      client.on("connect", () => {
+        if (this.client !== client) return;
         this.isConnected = true;
-        this.notifyStatus(true, `Connected to ${host}:${port}`);
+        this.notifyStatus(true, `Đã kết nối ${brokerUrl}`, "connected");
         console.log(`[MQTT] Connected to broker: ${brokerUrl}`);
 
-        // Subscribe tất cả các topic yêu cầu
         MQTT_TOPICS.forEach((topic) => {
-          this.client?.subscribe(topic, { qos: 0 }, (err: any) => {
+          client.subscribe(topic, { qos: 0 }, (err) => {
             if (err) {
               console.error(`[MQTT] Failed to subscribe to ${topic}:`, err);
             } else {
@@ -92,50 +170,70 @@ class MQTTService {
         });
       });
 
-      this.client.on(
-        "message",
-        (topic: any, message: { toString: () => any }) => {
+      client.on("reconnect", () => {
+        if (this.client !== client) return;
+        this.isConnected = false;
+        this.notifyStatus(
+          false,
+          `Đang thử kết nối lại ${brokerUrl}...`,
+          "reconnecting",
+        );
+      });
+
+      client.on("message", (topic, message) => {
+        if (this.client !== client) return;
+        try {
+          const rawStr = message.toString();
+          let parsedData: unknown;
           try {
-            const rawStr = message.toString();
-            let parsedData: any;
-            try {
-              parsedData = JSON.parse(rawStr);
-            } catch {
-              parsedData = rawStr;
-            }
-
-            const payload: MQTTMessagePayload = {
-              topic,
-              data: parsedData,
-              timestamp: new Date().toLocaleTimeString(),
-            };
-
-            this.messageListeners.forEach((listener) => listener(payload));
-          } catch (err) {
-            console.error("[MQTT] Message parsing error:", err);
+            parsedData = JSON.parse(rawStr);
+          } catch {
+            parsedData = rawStr;
           }
-        },
-      );
 
-      this.client.on("error", (err: { message: any }) => {
+          const now = new Date();
+          const payload: MQTTMessagePayload = {
+            topic,
+            data: parsedData,
+            raw: rawStr,
+            receivedAt: now.toISOString(),
+            timestamp: now.toLocaleTimeString(),
+          };
+
+          this.messageListeners.forEach((listener) => listener(payload));
+        } catch (err) {
+          console.error("[MQTT] Message parsing error:", err);
+        }
+      });
+
+      client.on("error", (err) => {
+        if (this.client !== client) return;
         console.warn("[MQTT] Connection error:", err.message);
         this.isConnected = false;
-        this.notifyStatus(false, `Error: ${err.message}`);
+        this.notifyStatus(false, `Lỗi kết nối: ${err.message}`, "error");
       });
 
-      this.client.on("close", () => {
+      client.on("close", () => {
+        if (this.client !== client) return;
         this.isConnected = false;
-        this.notifyStatus(false, "Disconnected");
+        if (this.connectionState !== "error" && this.connectionState !== "unconfigured") {
+          this.notifyStatus(false, "Đã ngắt kết nối broker", "disconnected");
+        }
       });
 
-      this.client.on("offline", () => {
+      client.on("offline", () => {
+        if (this.client !== client) return;
         this.isConnected = false;
-        this.notifyStatus(false, "Broker Offline");
+        this.notifyStatus(false, "Broker ngoại tuyến / mất mạng", "disconnected");
       });
-    } catch (e: any) {
+
+      return true;
+    } catch (e) {
+      const errMsg = e instanceof Error ? e.message : "Connection error";
       this.isConnected = false;
-      this.notifyStatus(false, `Failed: ${e?.message || "Connection error"}`);
+      this.notifyStatus(false, `Lỗi khởi tạo MQTT: ${errMsg}`, "error");
       console.error("[MQTT] Exception starting client:", e);
+      return false;
     }
   }
 
@@ -161,27 +259,48 @@ class MQTTService {
 
   public onStatusChange(handler: ConnectionStatusHandler) {
     this.statusListeners.push(handler);
-    handler(this.isConnected, this.isConnected ? "Connected" : "Disconnected");
+    handler(this.isConnected, this.statusText, this.connectionState);
     return () => {
       this.statusListeners = this.statusListeners.filter((l) => l !== handler);
     };
   }
 
-  private notifyStatus(connected: boolean, statusText: string) {
-    this.statusListeners.forEach((listener) => listener(connected, statusText));
+  private notifyStatus(
+    connected: boolean,
+    statusText: string,
+    state: MQTTConnectionState,
+  ) {
+    this.isConnected = connected;
+    this.statusText = statusText;
+    this.connectionState = state;
+    this.statusListeners.forEach((listener) =>
+      listener(connected, statusText, state),
+    );
   }
 
   public getConnected(): boolean {
     return this.isConnected;
   }
 
+  public getConfig(): MQTTConfig {
+    return { ...this.currentConfig };
+  }
+
+  public getBrokerUrl(): string | null {
+    return buildMqttBrokerUrl(this.currentConfig);
+  }
+
   public disconnect() {
-    if (this.client) {
-      this.client.end(true);
-      this.client = null;
-      this.isConnected = false;
-      this.notifyStatus(false, "Disconnected");
-    }
+    this.cleanupClient();
+    this.isConnected = false;
+    const nextState: MQTTConnectionState = buildMqttBrokerUrl(this.currentConfig)
+      ? "disconnected"
+      : "unconfigured";
+    const msg =
+      nextState === "unconfigured"
+        ? "Chưa cấu hình cổng WebSocket HiveMQ (TCP ESP32: 1883)."
+        : "Đã ngắt kết nối thủ công";
+    this.notifyStatus(false, msg, nextState);
   }
 }
 

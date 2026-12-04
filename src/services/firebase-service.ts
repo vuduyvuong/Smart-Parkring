@@ -8,9 +8,11 @@ import {
 } from 'firebase/firestore';
 
 /**
- * Cấu hình Firebase Project
- * Bạn có thể thay thế các giá trị này bằng thông số Firebase console của bạn
+ * Tạm thời tắt đồng bộ Firebase để ưu tiên MQTT real-time và lưu state cục bộ trên app.
+ * Sau khi MQTT ổn định và có cấu hình Firebase project thật, đổi cờ này sang true để bật lại.
  */
+export const ENABLE_FIREBASE = false;
+
 export const DEFAULT_FIREBASE_CONFIG = {
   apiKey: 'AIzaSyDemoSmartParkingKey1234567890',
   authDomain: 'smart-parking-iot.firebaseapp.com',
@@ -24,7 +26,11 @@ class FirebaseService {
   private db: any = null;
   private isInitialized: boolean = false;
 
-  public init(config = DEFAULT_FIREBASE_CONFIG) {
+  public init(config = DEFAULT_FIREBASE_CONFIG, force = false) {
+    if (!ENABLE_FIREBASE && !force) {
+      this.isInitialized = false;
+      return;
+    }
     try {
       const app = getApps().length === 0 ? initializeApp(config) : getApp();
       this.db = getFirestore(app);
