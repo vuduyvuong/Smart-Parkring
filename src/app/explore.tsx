@@ -3,82 +3,31 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
 
 import {
-  FloorComparisonChartCard,
-  OccupancyRateChartCard,
-  PeakHourChartCard,
-  RevenueAnalyticsChartCard,
-} from '@/components/parking-charts';
-import {
   MoreSectionType,
   useParking,
-  WEEKLY_REVENUE_DATA,
 } from '@/context/parking-context';
 import { buildBackendBaseUrl } from '@/services/api-service';
 import { buildMqttBrokerUrl } from '@/services/mqtt-service';
 
 const SECTIONS: { key: MoreSectionType; label: string; icon: string }[] = [
-  { key: 'settings', label: 'MQTT & Settings', icon: '⚙️' },
-  { key: 'exceptions', label: 'Alerts', icon: '⚠️' },
-  { key: 'analytics', label: 'Analytics', icon: '📈' },
-  { key: 'bookings', label: 'Bookings', icon: '📅' },
-  { key: 'revenue', label: 'Revenue', icon: '💲' },
-  { key: 'users', label: 'Users', icon: '👥' },
-];
-
-const STAFF_USERS = [
-  {
-    name: 'John Admin',
-    role: 'Administrator',
-    email: 'john.admin@parkingpro.io',
-    shift: 'All Access',
-    status: 'Online',
-  },
-  {
-    name: 'Sarah Nguyen',
-    role: 'Gate Supervisor',
-    email: 'sarah.n@parkingpro.io',
-    shift: 'Morning (06:00 - 14:00)',
-    status: 'Online',
-  },
-  {
-    name: 'David Tran',
-    role: 'Cashier & Check-Out',
-    email: 'david.t@parkingpro.io',
-    shift: 'Afternoon (14:00 - 22:00)',
-    status: 'Active',
-  },
-  {
-    name: 'Alex Le',
-    role: 'Security Patrol',
-    email: 'alex.le@parkingpro.io',
-    shift: 'Night (22:00 - 06:00)',
-    status: 'Offline',
-  },
+  { key: 'settings', label: 'MQTT & Cài đặt', icon: '⚙️' },
+  { key: 'exceptions', label: 'Cảnh báo', icon: '⚠️' },
+  { key: 'revenue', label: 'Doanh thu', icon: '💰' },
 ];
 
 export default function ManagementHubScreen() {
   const {
-    dataMode,
-    setDataMode,
     activeMoreSection,
     setActiveMoreSection,
-    bookings,
-    toggleBookingStatus,
-    addBooking,
-    exceptions,
-    resolveException,
     hardwareAlerts,
     acknowledgeHardwareAlert,
     clearHardwareAlerts,
-    revenueToday,
-    sessions,
     mqttConfig,
     mqttBrokerUrl,
     mqttConnected,
@@ -98,6 +47,8 @@ export default function ManagementHubScreen() {
     todayStats,
     refreshBackendData,
     updateServerConnection,
+    notificationsEnabled,
+    testEmergencyNotification,
   } = useParking();
 
   // MQTT & Backend Config Form State (chung 1 Host LAN IP)
@@ -122,17 +73,7 @@ export default function ManagementHubScreen() {
     '{"temperature": 26.7, "humidity": 93.0, "gas": 784, "flame": false}',
   );
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
-
-  // Quick Add Booking Form (Demo)
-  const [customerName, setCustomerName] = useState('');
-  const [vehicleModel, setVehicleModel] = useState('');
-  const [bookingSlot, setBookingSlot] = useState('A-18');
-
-  // Settings Toggles (Demo UI)
-  const [autoGateOpen, setAutoGateOpen] = useState(true);
-  const [aiAllocationEnabled, setAiAllocationEnabled] = useState(true);
-  const [overstayAlerts, setOverstayAlerts] = useState(true);
-  const [hourlyRate, setHourlyRate] = useState('5.00');
+  const [notifFeedback, setNotifFeedback] = useState<string | null>(null);
 
   const parsedWsPort =
     mqttWsPort.trim() === '' ? null : parseInt(mqttWsPort.trim(), 10);
@@ -199,40 +140,6 @@ export default function ManagementHubScreen() {
       setSyncingBackend(false);
     }
   };
-
-  const handleAddBooking = () => {
-    if (!customerName.trim() || !vehicleModel.trim()) return;
-    addBooking({
-      customer: customerName.trim(),
-      vehicle: vehicleModel.trim(),
-      slot: bookingSlot.trim().toUpperCase() || 'A-18',
-      date: 'May 18, 2026',
-      time: '10:00 AM - 1:00 PM',
-      status: 'Confirmed',
-    });
-    setCustomerName('');
-    setVehicleModel('');
-  };
-
-  const renderDemoNotice = (featureName: string) => (
-    <View style={styles.demoNoticeCard}>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.demoNoticeTitle}>
-          🧪 {featureName} — Dữ liệu Demo giả lập
-        </Text>
-        <Text style={styles.demoNoticeSub}>
-          Mục này dùng dữ liệu minh họa cục bộ, không trộn với dữ liệu thật từ ESP32.
-        </Text>
-      </View>
-      <Pressable
-        onPress={() => setDataMode(dataMode === 'live' ? 'demo' : 'live')}
-        style={styles.demoSwitchChip}>
-        <Text style={styles.demoSwitchChipText}>
-          {dataMode === 'live' ? 'Mode: Live' : 'Mode: Demo'}
-        </Text>
-      </Pressable>
-    </View>
-  );
 
   return (
     <ScrollView
@@ -480,6 +387,9 @@ export default function ManagementHubScreen() {
                 <Text style={styles.topicLine}>
                   • smartparking/alert (gas_alert, flame_alert)
                 </Text>
+                <Text style={styles.topicLine}>
+                  • smartparking/command (gate: entry|exit|both, action: open|close)
+                </Text>
               </View>
 
               {/* Last MQTT Message */}
@@ -599,362 +509,152 @@ export default function ManagementHubScreen() {
             </Pressable>
           </View>
 
-          {/* Demo System Settings */}
+          {/* Local Phone Notification Card */}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Cấu hình Demo UI (Local)</Text>
-
-            <View style={styles.settingRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemTitle}>Smart AI Slot Allocation (Demo)</Text>
-                <Text style={styles.itemMeta}>
-                  Mô phỏng gán vị trí tự động ở màn Check-In Demo
+            <View style={styles.mqttHeaderRow}>
+              <Text style={styles.cardTitle}>Thông báo thanh trạng thái điện thoại</Text>
+              <View
+                style={[
+                  styles.badge,
+                  {
+                    backgroundColor: notificationsEnabled ? '#dcfce7' : '#fef3c7',
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: notificationsEnabled ? '#15803d' : '#b45309' },
+                  ]}>
+                  {notificationsEnabled ? 'Đã cấp quyền' : 'Chưa cấp quyền / Web'}
                 </Text>
               </View>
-              <Switch
-                value={aiAllocationEnabled}
-                onValueChange={setAiAllocationEnabled}
-              />
             </View>
-
-            <View style={styles.settingRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemTitle}>Automatic Barrier Gate (Demo)</Text>
-                <Text style={styles.itemMeta}>
-                  ESP32 chưa hỗ trợ command subscription từ app
-                </Text>
-              </View>
-              <Switch value={autoGateOpen} onValueChange={setAutoGateOpen} />
-            </View>
-
-            <View style={styles.settingRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.itemTitle}>Overstay Exception Alerts (Demo)</Text>
-                <Text style={styles.itemMeta}>
-                  Cảnh báo giả lập trong chế độ Demo
-                </Text>
-              </View>
-              <Switch
-                value={overstayAlerts}
-                onValueChange={setOverstayAlerts}
-              />
-            </View>
-
-            <View style={styles.rateBox}>
-              <Text style={styles.itemTitle}>Standard Hourly Rate ($/hr - Demo)</Text>
-              <TextInput
-                value={hourlyRate}
-                onChangeText={setHourlyRate}
-                keyboardType="decimal-pad"
-                style={styles.input}
-              />
-            </View>
+            <Text style={styles.itemMeta}>
+              Khi có cảnh báo lửa hoặc khí gas từ ESP32 (khi App đang mở hoặc chạy ẩn), điện thoại sẽ tự bật thông báo kèm chuông & rung.
+            </Text>
+            <Pressable
+              onPress={async () => {
+                const ok = await testEmergencyNotification();
+                setNotifFeedback(
+                  ok
+                    ? '✓ Đã gửi thông báo thử ra thanh trạng thái!'
+                    : '✗ Thiết bị chưa cấp quyền hoặc đang chạy trên trình duyệt Web',
+                );
+                setTimeout(() => setNotifFeedback(null), 3500);
+              }}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: '#dc2626', paddingVertical: 10 },
+              ]}>
+              <Text style={styles.primaryBtnText}>🔔 Test thử thông báo báo cháy</Text>
+            </Pressable>
+            {notifFeedback && (
+              <Text
+                style={{
+                  fontSize: 12,
+                  textAlign: 'center',
+                  color: notifFeedback.startsWith('✓') ? '#16a34a' : '#dc2626',
+                  fontWeight: '600',
+                }}>
+                {notifFeedback}
+              </Text>
+            )}
           </View>
         </View>
       )}
 
-      {/* 2. ALERTS / EXCEPTIONS SECTION */}
+      {/* 2. ALERTS SECTION */}
       {activeMoreSection === 'exceptions' && (
         <View style={styles.sectionWrap}>
-          {dataMode === 'live' ? (
-            <View style={styles.card}>
-              <View style={styles.mqttHeaderRow}>
-                <Text style={styles.cardTitle}>
-                  Cảnh báo ESP32 ({hardwareAlerts.length})
-                </Text>
-                {hardwareAlerts.length > 0 && (
-                  <Pressable onPress={clearHardwareAlerts}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#dc2626' }}>
-                      Xóa lịch sử
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-              {hardwareAlerts.length === 0 ? (
-                <Text style={styles.itemMeta}>
-                  Chưa có cảnh báo nào từ topic smartparking/alert.
-                </Text>
-              ) : (
-                hardwareAlerts.map((alt) => (
-                  <View key={alt.id} style={styles.itemCard}>
-                    <View style={styles.itemTopRow}>
-                      <Text style={styles.itemTitle}>{alt.title}</Text>
-                      {!alt.acknowledged ? (
-                        <Pressable
-                          onPress={() => acknowledgeHardwareAlert(alt.id)}
-                          style={styles.resolveBtn}>
-                          <Text style={styles.resolveBtnText}>✓ Xác nhận</Text>
-                        </Pressable>
-                      ) : (
-                        <View style={[styles.badge, { backgroundColor: '#f3f4f6' }]}>
-                          <Text style={[styles.badgeText, { color: '#4b5563' }]}>
-                            Đã xác nhận
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={styles.itemMeta}>
-                      {alt.message} • {alt.timeText} •{' '}
-                      {alt.active ? `Đang kích hoạt (${alt.severity})` : 'Đã an toàn'}
-                    </Text>
-                  </View>
-                ))
-              )}
-            </View>
-          ) : (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>
-                Exception Cases Demo ({exceptions.length} Active)
-              </Text>
-              {exceptions.length === 0 ? (
-                <Text style={styles.itemMeta}>
-                  All exception alerts have been resolved!
-                </Text>
-              ) : (
-                exceptions.map((ex) => (
-                  <View key={ex.id} style={styles.itemCard}>
-                    <View style={styles.itemTopRow}>
-                      <Text style={styles.itemTitle}>
-                        {ex.id} • {ex.type}
-                      </Text>
-                      <Pressable
-                        onPress={() => resolveException(ex.id)}
-                        style={styles.resolveBtn}>
-                        <Text style={styles.resolveBtnText}>✓ Mark Resolved</Text>
-                      </Pressable>
-                    </View>
-                    <Text style={styles.itemMeta}>
-                      Vehicle {ex.vehicle} • Slot {ex.slot} • {ex.time} ({ex.severity}{' '}
-                      Severity)
-                    </Text>
-                  </View>
-                ))
-              )}
-            </View>
-          )}
-        </View>
-      )}
-
-      {/* 3. ANALYTICS SECTION (DEMO) */}
-      {activeMoreSection === 'analytics' && (
-        <View style={styles.sectionWrap}>
-          {renderDemoNotice('Analytics Charts')}
-          <PeakHourChartCard />
-          <OccupancyRateChartCard />
-          <FloorComparisonChartCard />
-        </View>
-      )}
-
-      {/* 4. BOOKINGS SECTION (DEMO) */}
-      {activeMoreSection === 'bookings' && (
-        <View style={styles.sectionWrap}>
-          {renderDemoNotice('Bookings')}
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Create Reservation (Demo)</Text>
-            <View style={styles.formRow}>
-              <TextInput
-                value={customerName}
-                onChangeText={setCustomerName}
-                placeholder="Customer Name"
-                placeholderTextColor="#9ca3af"
-                style={styles.input}
-              />
-              <TextInput
-                value={vehicleModel}
-                onChangeText={setVehicleModel}
-                placeholder="Vehicle (e.g. Mazda CX-5)"
-                placeholderTextColor="#9ca3af"
-                style={styles.input}
-              />
-              <View style={styles.inlineAddRow}>
-                <TextInput
-                  value={bookingSlot}
-                  onChangeText={setBookingSlot}
-                  placeholder="Slot (A-18)"
-                  placeholderTextColor="#9ca3af"
-                  style={[styles.input, { flex: 1 }]}
-                />
-                <Pressable onPress={handleAddBooking} style={styles.primaryBtn}>
-                  <Text style={styles.primaryBtnText}>＋ Add Booking</Text>
+            <View style={styles.mqttHeaderRow}>
+              <Text style={styles.cardTitle}>
+                Cảnh báo ESP32 ({hardwareAlerts.length})
+              </Text>
+              {hardwareAlerts.length > 0 && (
+                <Pressable onPress={clearHardwareAlerts}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#dc2626' }}>
+                    Xóa lịch sử
+                  </Text>
                 </Pressable>
-              </View>
+              )}
             </View>
+            {hardwareAlerts.length === 0 ? (
+              <Text style={styles.itemMeta}>
+                Chưa có cảnh báo nào từ topic smartparking/alert.
+              </Text>
+            ) : (
+              hardwareAlerts.map((alt) => (
+                <View key={alt.id} style={styles.itemCard}>
+                  <View style={styles.itemTopRow}>
+                    <Text style={styles.itemTitle}>{alt.title}</Text>
+                    {!alt.acknowledged ? (
+                      <Pressable
+                        onPress={() => acknowledgeHardwareAlert(alt.id)}
+                        style={styles.resolveBtn}>
+                        <Text style={styles.resolveBtnText}>✓ Xác nhận</Text>
+                      </Pressable>
+                    ) : (
+                      <View style={[styles.badge, { backgroundColor: '#f3f4f6' }]}>
+                        <Text style={[styles.badgeText, { color: '#4b5563' }]}>
+                          Đã xác nhận
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={styles.itemMeta}>
+                    {alt.message} • {alt.timeText} •{' '}
+                    {alt.active ? `Đang kích hoạt (${alt.severity})` : 'Đã an toàn'}
+                  </Text>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* 3. REVENUE SECTION */}
+      {activeMoreSection === 'revenue' && (
+        <View style={styles.sectionWrap}>
+          <View style={styles.revenueHero}>
+            <Text style={styles.revenueHeroLabel}>Doanh thu hôm nay (Firebase)</Text>
+            <Text style={styles.revenueHeroVal}>
+              {todayStats.revenueToday.toLocaleString('vi-VN')} {todayStats.currency}
+            </Text>
+            <Text style={styles.revenueHeroTrend}>
+              {todayStats.vehiclesEnteredToday} lượt vào • {todayStats.activeVehiclesCount} đang gửi • Đơn giá {todayStats.hourlyRate.toLocaleString('vi-VN')} {todayStats.currency}/giờ
+            </Text>
           </View>
 
           <View style={styles.card}>
             <Text style={styles.cardTitle}>
-              Active Bookings ({bookings.length})
+              Lịch sử phiên xe từ Firestore ({liveSessions.length})
             </Text>
-            {bookings.map((bk) => {
-              const confirmed = bk.status === 'Confirmed';
-              return (
-                <View key={bk.id} style={styles.itemCard}>
-                  <View style={styles.itemTopRow}>
-                    <View>
-                      <Text style={styles.itemTitle}>
-                        {bk.id} • {bk.customer}
-                      </Text>
-                      <Text style={styles.itemSub}>
-                        {bk.vehicle} • Slot {bk.slot}
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={() => toggleBookingStatus(bk.id)}
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: confirmed ? '#dbeafe' : '#fef9c3',
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.badgeText,
-                          { color: confirmed ? '#1d4ed8' : '#a16207' },
-                        ]}>
-                        {bk.status}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <Text style={styles.itemMeta}>
-                    📅 {bk.date} • 🕒 {bk.time}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      )}
-
-      {/* 5. REVENUE SECTION */}
-      {activeMoreSection === 'revenue' && (
-        <View style={styles.sectionWrap}>
-          {dataMode === 'live' ? (
-            <>
-              <View style={styles.revenueHero}>
-                <Text style={styles.revenueHeroLabel}>Doanh thu hôm nay (Firebase)</Text>
-                <Text style={styles.revenueHeroVal}>
-                  {todayStats.revenueToday.toLocaleString('vi-VN')} {todayStats.currency}
-                </Text>
-                <Text style={styles.revenueHeroTrend}>
-                  {todayStats.vehiclesEnteredToday} lượt vào • {todayStats.activeVehiclesCount} đang gửi • Đơn giá {todayStats.hourlyRate.toLocaleString('vi-VN')} {todayStats.currency}/giờ
-                </Text>
-              </View>
-
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>
-                  Lịch sử phiên xe từ Firestore ({liveSessions.length})
-                </Text>
-                {liveSessions.length === 0 ? (
-                  <Text style={styles.itemMeta}>
-                    Chưa có giao dịch xe vào/ra nào được lưu trên Firestore.
-                  </Text>
-                ) : (
-                  liveSessions.map((s) => (
-                    <View key={s.id} style={styles.revRow}>
-                      <View>
-                        <Text style={styles.itemTitle}>UID: {s.uid}</Text>
-                        <Text style={styles.itemMeta}>
-                          {s.status === 'Active' ? 'Đang gửi' : 'Hoàn tất'} • {s.durationText}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[
-                          styles.revAmount,
-                          s.status === 'Active' && { color: '#2563eb' },
-                        ]}>
-                        {s.status === 'Active'
-                          ? 'Đang gửi'
-                          : `${s.fee.toLocaleString('vi-VN')} ${s.currency}`}
-                      </Text>
-                    </View>
-                  ))
-                )}
-              </View>
-            </>
-          ) : (
-            <>
-              {renderDemoNotice('Revenue')}
-              <View style={styles.revenueHero}>
-                <Text style={styles.revenueHeroLabel}>Total Revenue Today (Demo)</Text>
-                <Text style={styles.revenueHeroVal}>
-                  ${revenueToday.toLocaleString()}
-                </Text>
-                <Text style={styles.revenueHeroTrend}>
-                  +15% vs yesterday • Weekly Total: $43,100
-                </Text>
-              </View>
-
-              <RevenueAnalyticsChartCard />
-
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Weekly Revenue Breakdown</Text>
-                {WEEKLY_REVENUE_DATA.map((d) => (
-                  <View key={d.day} style={styles.revRow}>
-                    <Text style={styles.revDay}>{d.day}</Text>
-                    <Text style={styles.revTarget}>Target: ${d.target}</Text>
-                    <Text style={styles.revAmount}>
-                      ${d.revenue.toLocaleString()}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Recent Transactions (Demo)</Text>
-                {sessions.map((s) => (
-                  <View key={s.id} style={styles.revRow}>
-                    <View>
-                      <Text style={styles.itemTitle}>{s.vehicle}</Text>
-                      <Text style={styles.itemMeta}>
-                        {s.ticketNumber} • {s.duration}
-                      </Text>
-                    </View>
-                    <Text style={styles.revAmount}>${s.fee.toFixed(2)}</Text>
-                  </View>
-                ))}
-              </View>
-            </>
-          )}
-        </View>
-      )}
-
-      {/* 6. USERS SECTION (DEMO) */}
-      {activeMoreSection === 'users' && (
-        <View style={styles.sectionWrap}>
-          {renderDemoNotice('Users & Staff')}
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>System Operators & Staff</Text>
-            {STAFF_USERS.map((u) => (
-              <View key={u.email} style={styles.itemCard}>
-                <View style={styles.itemTopRow}>
+            {liveSessions.length === 0 ? (
+              <Text style={styles.itemMeta}>
+                Chưa có giao dịch xe vào/ra nào được lưu trên Firestore.
+              </Text>
+            ) : (
+              liveSessions.map((s) => (
+                <View key={s.id} style={styles.revRow}>
                   <View>
-                    <Text style={styles.itemTitle}>{u.name}</Text>
-                    <Text style={styles.itemSub}>{u.role}</Text>
-                  </View>
-                  <View
-                    style={[
-                      styles.badge,
-                      {
-                        backgroundColor:
-                          u.status === 'Online' ? '#dcfce7' : '#f3f4f6',
-                      },
-                    ]}>
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        {
-                          color:
-                            u.status === 'Online' ? '#15803d' : '#4b5563',
-                        },
-                      ]}>
-                      {u.status}
+                    <Text style={styles.itemTitle}>UID: {s.uid}</Text>
+                    <Text style={styles.itemMeta}>
+                      {s.status === 'Active' ? 'Đang gửi' : 'Hoàn tất'} • {s.durationText}
                     </Text>
                   </View>
+                  <Text
+                    style={[
+                      styles.revAmount,
+                      s.status === 'Active' && { color: '#2563eb' },
+                    ]}>
+                    {s.status === 'Active'
+                      ? 'Đang gửi'
+                      : `${s.fee.toLocaleString('vi-VN')} ${s.currency}`}
+                  </Text>
                 </View>
-                <Text style={styles.itemMeta}>
-                  ✉️ {u.email} • 🕒 {u.shift}
-                </Text>
-              </View>
-            ))}
+              ))
+            )}
           </View>
         </View>
       )}
@@ -1005,38 +705,6 @@ const styles = StyleSheet.create({
   },
   sectionWrap: {
     gap: 14,
-  },
-  demoNoticeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    borderRadius: 12,
-    padding: 12,
-  },
-  demoNoticeTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#92400e',
-  },
-  demoNoticeSub: {
-    fontSize: 11,
-    color: '#b45309',
-  },
-  demoSwitchChip: {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderColor: '#fcd34d',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  demoSwitchChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#92400e',
   },
   card: {
     backgroundColor: '#ffffff',
@@ -1187,9 +855,6 @@ const styles = StyleSheet.create({
     borderColor: '#bfdbfe',
     gap: 2,
   },
-  formRow: {
-    gap: 8,
-  },
   input: {
     height: 44,
     borderWidth: 1,
@@ -1199,10 +864,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#111827',
     backgroundColor: '#f9fafb',
-  },
-  inlineAddRow: {
-    flexDirection: 'row',
-    gap: 8,
   },
   primaryBtn: {
     backgroundColor: '#2563eb',
@@ -1234,11 +895,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#111827',
-  },
-  itemSub: {
-    fontSize: 12,
-    color: '#4b5563',
-    marginTop: 2,
   },
   itemMeta: {
     fontSize: 12,
@@ -1283,16 +939,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#f3f4f6',
   },
-  revDay: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#111827',
-    width: 50,
-  },
-  revTarget: {
-    fontSize: 12,
-    color: '#6b7280',
-  },
   revAmount: {
     fontSize: 15,
     fontWeight: '800',
@@ -1308,18 +954,5 @@ const styles = StyleSheet.create({
     color: '#15803d',
     fontSize: 12,
     fontWeight: '700',
-  },
-  settingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f3f4f6',
-    gap: 12,
-  },
-  rateBox: {
-    gap: 8,
-    paddingTop: 6,
   },
 });

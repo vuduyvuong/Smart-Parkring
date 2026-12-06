@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -9,16 +9,10 @@ import {
 } from 'react-native';
 
 import {
-  FloorComparisonChartCard,
-  OccupancyRateChartCard,
-  PeakHourChartCard,
-  RevenueAnalyticsChartCard,
-} from '@/components/parking-charts';
-import {
-  AI_METRICS_DATA,
-  AI_RECENT_ALLOCATIONS,
   ESP32_GAS_ADC_MAX,
   ESP32_GAS_THRESHOLD,
+  GateControlAction,
+  GateControlTarget,
   GateState,
   HardwareEventCategory,
   useParking,
@@ -76,8 +70,6 @@ function formatShortDateTime(iso: string | null | undefined): string {
 
 export default function DashboardScreen() {
   const {
-    dataMode,
-    setDataMode,
     mqttConfig,
     mqttBrokerUrl,
     mqttConnected,
@@ -105,16 +97,55 @@ export default function DashboardScreen() {
     hardwareAlerts,
     acknowledgeHardwareAlert,
     clearHardwareEvents,
-    // Demo data
-    sessions,
-    bookings,
-    exceptions,
-    zoneMonitoring,
-    revenueToday,
-    totalVehiclesToday,
-    toggleBookingStatus,
-    resolveException,
+    sendGateCommand,
   } = useParking();
+
+  const [sendingGateKey, setSendingGateKey] = useState<string | null>(null);
+  const [gateFeedback, setGateFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const gateFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (gateFeedbackTimerRef.current) {
+        clearTimeout(gateFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showGateFeedback = (ok: boolean, text: string) => {
+    if (gateFeedbackTimerRef.current) {
+      clearTimeout(gateFeedbackTimerRef.current);
+    }
+    setGateFeedback({ ok, text });
+    gateFeedbackTimerRef.current = setTimeout(() => {
+      setGateFeedback(null);
+    }, 3500);
+  };
+
+  const handleGateCommand = async (
+    gate: GateControlTarget,
+    action: GateControlAction,
+  ) => {
+    if (action === 'close' && hasActiveEnvAlert) {
+      showGateFeedback(
+        false,
+        '⛔ Đang có cảnh báo lửa/khí gas — khóa lệnh đóng barie để thoát hiểm',
+      );
+      return;
+    }
+
+    const commandKey = `${gate}:${action}`;
+    setSendingGateKey(commandKey);
+    try {
+      const result = await sendGateCommand(gate, action);
+      showGateFeedback(result.ok, result.message);
+    } finally {
+      setSendingGateKey(null);
+    }
+  };
 
   const openMqttSettings = () => {
     setActiveMoreSection('settings');
@@ -141,115 +172,12 @@ export default function DashboardScreen() {
         liveTelemetry.gas !== null &&
         liveTelemetry.gas <= ESP32_GAS_THRESHOLD));
 
-  const kpiCards = [
-    {
-      title: 'Total Vehicles',
-      value: totalVehiclesToday.toString(),
-      icon: '🚗',
-      iconBg: '#dbeafe',
-      trend: { value: 12, isPositive: true },
-    },
-    {
-      title: 'Available Slots',
-      value: '158',
-      icon: '✅',
-      iconBg: '#dcfce7',
-    },
-    {
-      title: 'Occupied Slots',
-      value: '342',
-      icon: '🅿️',
-      iconBg: '#fee2e2',
-      trend: { value: 8, isPositive: true },
-    },
-    {
-      title: 'Reserved Slots',
-      value: '45',
-      icon: '🕒',
-      iconBg: '#ffedd5',
-    },
-    {
-      title: 'Revenue Today',
-      value: `$${revenueToday.toLocaleString()}`,
-      icon: '💲',
-      iconBg: '#d1fae5',
-      trend: { value: 15, isPositive: true },
-    },
-    {
-      title: 'Occupancy Rate',
-      value: '68.4%',
-      icon: '📈',
-      iconBg: '#f3e8ff',
-      trend: { value: 5, isPositive: true },
-    },
-  ];
-
-  const getZoneStyle = (status: 'normal' | 'high' | 'critical') => {
-    switch (status) {
-      case 'critical':
-        return {
-          bg: '#fef2f2',
-          border: '#fecaca',
-          text: '#b91c1c',
-          bar: '#ef4444',
-        };
-      case 'high':
-        return {
-          bg: '#fff7ed',
-          border: '#fed7aa',
-          text: '#c2410c',
-          bar: '#f97316',
-        };
-      default:
-        return {
-          bg: '#f0fdf4',
-          border: '#bbf7d0',
-          text: '#15803d',
-          bar: '#3b82f6',
-        };
-    }
-  };
-
   return (
     <ScrollView
       style={styles.scroll}
       contentContainerStyle={styles.content}
       showsVerticalScrollIndicator={false}>
-      {/* Mode Switcher: Live ESP32 (mặc định) vs Demo Mode tách biệt */}
-      <View style={styles.modeSwitchWrap}>
-        <Pressable
-          onPress={() => setDataMode('live')}
-          style={[
-            styles.modeBtn,
-            dataMode === 'live' && styles.modeBtnLiveActive,
-          ]}>
-          <Text
-            style={[
-              styles.modeBtnText,
-              dataMode === 'live' && styles.modeBtnTextActive,
-            ]}>
-            📡 Live ESP32 (MQTT)
-          </Text>
-        </Pressable>
-        <Pressable
-          onPress={() => setDataMode('demo')}
-          style={[
-            styles.modeBtn,
-            dataMode === 'demo' && styles.modeBtnDemoActive,
-          ]}>
-          <Text
-            style={[
-              styles.modeBtnText,
-              dataMode === 'demo' && styles.modeBtnTextActive,
-            ]}>
-            🧪 Demo Mode (Giả lập)
-          </Text>
-        </Pressable>
-      </View>
-
-      {dataMode === 'live' ? (
-        <>
-          {/* 1. HiveMQ Broker, Backend & Firebase Status */}
+      {/* 1. HiveMQ Broker, Backend & Firebase Status */}
           <View style={styles.card}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleGroup}>
@@ -475,48 +403,119 @@ export default function DashboardScreen() {
               </View>
             </View>
 
-            {/* Trạng thái cổng Entry / Exit */}
+            {/* Trạng thái & Điều khiển cổng Entry / Exit */}
             <View style={styles.gatesRow}>
-              <View
-                style={[
-                  styles.gateBox,
+              {(
+                [
                   {
-                    backgroundColor: entryGateUi.bg,
-                    borderColor: entryGateUi.border,
+                    key: 'entry' as const,
+                    title: 'Cổng vào (Entry Gate)',
+                    ui: entryGateUi,
                   },
-                ]}>
-                <Text style={styles.gateLabel}>Cổng vào (Entry Gate)</Text>
-                <View
-                  style={[
-                    styles.gateBadge,
-                    { backgroundColor: entryGateUi.badgeBg },
-                  ]}>
-                  <Text style={[styles.gateValue, { color: entryGateUi.textColor }]}>
-                    {entryGateUi.label}
-                  </Text>
-                </View>
-              </View>
-
-              <View
-                style={[
-                  styles.gateBox,
                   {
-                    backgroundColor: exitGateUi.bg,
-                    borderColor: exitGateUi.border,
+                    key: 'exit' as const,
+                    title: 'Cổng ra (Exit Gate)',
+                    ui: exitGateUi,
                   },
-                ]}>
-                <Text style={styles.gateLabel}>Cổng ra (Exit Gate)</Text>
-                <View
-                  style={[
-                    styles.gateBadge,
-                    { backgroundColor: exitGateUi.badgeBg },
-                  ]}>
-                  <Text style={[styles.gateValue, { color: exitGateUi.textColor }]}>
-                    {exitGateUi.label}
-                  </Text>
-                </View>
-              </View>
+                ] as const
+              ).map((gateItem) => {
+                const closeBlocked = hasActiveEnvAlert;
+                const isBusy = sendingGateKey !== null;
+                return (
+                  <View
+                    key={gateItem.key}
+                    style={[
+                      styles.gateBox,
+                      {
+                        backgroundColor: gateItem.ui.bg,
+                        borderColor: gateItem.ui.border,
+                      },
+                    ]}>
+                    <Text style={styles.gateLabel}>{gateItem.title}</Text>
+                    <View
+                      style={[
+                        styles.gateBadge,
+                        { backgroundColor: gateItem.ui.badgeBg },
+                      ]}>
+                      <Text style={[styles.gateValue, { color: gateItem.ui.textColor }]}>
+                        {gateItem.ui.label}
+                      </Text>
+                    </View>
+                    <View style={styles.gateActionsRow}>
+                      <Pressable
+                        disabled={isBusy}
+                        onPress={() => handleGateCommand(gateItem.key, 'open')}
+                        style={[
+                          styles.gateActionBtn,
+                          styles.gateOpenBtn,
+                          isBusy && styles.gateBtnDisabled,
+                        ]}>
+                        <Text style={styles.gateActionBtnText}>🔓 Mở</Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={isBusy || closeBlocked}
+                        onPress={() => handleGateCommand(gateItem.key, 'close')}
+                        style={[
+                          styles.gateActionBtn,
+                          styles.gateCloseBtn,
+                          (isBusy || closeBlocked) && styles.gateBtnDisabled,
+                        ]}>
+                        <Text style={styles.gateActionBtnText}>🔒 Đóng</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
+
+            <View style={styles.bothGatesRow}>
+              <Pressable
+                disabled={sendingGateKey !== null}
+                onPress={() => handleGateCommand('both', 'open')}
+                style={[
+                  styles.bothGateBtn,
+                  styles.gateOpenBtn,
+                  sendingGateKey !== null && styles.gateBtnDisabled,
+                ]}>
+                <Text style={styles.gateActionBtnText}>🔓 Mở cả 2 cửa</Text>
+              </Pressable>
+              <Pressable
+                disabled={sendingGateKey !== null || hasActiveEnvAlert}
+                onPress={() => handleGateCommand('both', 'close')}
+                style={[
+                  styles.bothGateBtn,
+                  styles.gateCloseBtn,
+                  (sendingGateKey !== null || hasActiveEnvAlert) &&
+                    styles.gateBtnDisabled,
+                ]}>
+                <Text style={styles.gateActionBtnText}>🔒 Đóng cả 2 cửa</Text>
+              </Pressable>
+            </View>
+
+            {hasActiveEnvAlert && (
+              <Text style={styles.gateWarningNote}>
+                🔥 Đang có cảnh báo lửa/gas — khóa lệnh đóng cửa từ App để đảm bảo an toàn.
+              </Text>
+            )}
+
+            {gateFeedback && (
+              <View
+                style={[
+                  styles.gateFeedbackPill,
+                  {
+                    backgroundColor: gateFeedback.ok ? '#dcfce7' : '#fee2e2',
+                    borderColor: gateFeedback.ok ? '#86efac' : '#fca5a5',
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.gateFeedbackText,
+                    { color: gateFeedback.ok ? '#15803d' : '#b91c1c' },
+                  ]}>
+                  {gateFeedback.text}
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* 3. Giám sát Môi trường & Lịch sử Firebase (smartparking/telemetry) */}
@@ -955,378 +954,6 @@ export default function DashboardScreen() {
               </View>
             )}
           </View>
-        </>
-      ) : (
-        <>
-          {/* DEMO MODE BANNER */}
-          <View style={styles.demoNoticeBanner}>
-            <Text style={styles.demoNoticeTitle}>
-              🧪 Đang bật Chế độ Demo Giả Lập
-            </Text>
-            <Text style={styles.demoNoticeSub}>
-              Số liệu dưới đây (500 chỗ, biểu đồ tuần, AI allocation, phiên gửi xe mẫu) chỉ dùng để minh họa UI — hoàn toàn tách biệt khỏi dữ liệu thật từ ESP32.
-            </Text>
-          </View>
-
-          {/* Quick Action Shortcuts for Demo Mode */}
-          <View style={styles.quickActionsRow}>
-            <Pressable
-              onPress={() => router.navigate('/check-in' as never)}
-              style={[styles.quickBtn, { backgroundColor: '#2563eb' }]}>
-              <Text style={styles.quickBtnIcon}>📥</Text>
-              <Text style={styles.quickBtnText}>Check-In</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.navigate('/check-out' as never)}
-              style={[styles.quickBtn, { backgroundColor: '#16a34a' }]}>
-              <Text style={styles.quickBtnIcon}>📤</Text>
-              <Text style={styles.quickBtnText}>Check-Out</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => router.navigate('/slots' as never)}
-              style={[styles.quickBtn, { backgroundColor: '#0f172a' }]}>
-              <Text style={styles.quickBtnIcon}>🅿️</Text>
-              <Text style={styles.quickBtnText}>300 Slots</Text>
-            </Pressable>
-          </View>
-
-          {/* 6 KPI Stat Cards (Demo) */}
-          <View style={styles.kpiGrid}>
-            {kpiCards.map((item) => (
-              <View key={item.title} style={styles.kpiCard}>
-                <View style={styles.kpiHeader}>
-                  <Text style={styles.kpiTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <View style={[styles.kpiIconBox, { backgroundColor: item.iconBg }]}>
-                    <Text style={styles.kpiIcon}>{item.icon}</Text>
-                  </View>
-                </View>
-                <Text style={styles.kpiValue}>{item.value}</Text>
-                {item.trend ? (
-                  <Text
-                    style={[
-                      styles.kpiTrend,
-                      { color: item.trend.isPositive ? '#16a34a' : '#dc2626' },
-                    ]}>
-                    {item.trend.isPositive ? '+' : ''}
-                    {item.trend.value}% from yesterday
-                  </Text>
-                ) : (
-                  <Text style={styles.kpiTrendMuted}>Demo simulated count</Text>
-                )}
-              </View>
-            ))}
-          </View>
-
-          {/* 4 Analytics Charts (Demo) */}
-          <PeakHourChartCard />
-          <OccupancyRateChartCard />
-          <FloorComparisonChartCard />
-          <RevenueAnalyticsChartCard />
-
-          {/* Smart AI Slot Allocation (Demo) */}
-          <View style={[styles.card, styles.aiCard]}>
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleGroup}>
-                <Text style={styles.sectionIcon}>🤖</Text>
-                <Text style={styles.sectionTitle}>Smart AI Slot Allocation</Text>
-              </View>
-              <View style={[styles.pillBadge, { backgroundColor: '#dcfce7' }]}>
-                <Text style={[styles.pillBadgeText, { color: '#15803d' }]}>
-                  ● Demo
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.aiMetricsWrap}>
-              {AI_METRICS_DATA.map((metric) => (
-                <View key={metric.label} style={styles.aiMetricItem}>
-                  <View style={styles.aiMetricTop}>
-                    <Text style={styles.aiMetricLabel}>{metric.label}</Text>
-                    <Text style={[styles.aiMetricVal, { color: metric.color }]}>
-                      {metric.value}%
-                    </Text>
-                  </View>
-                  <View style={styles.progressTrack}>
-                    <View
-                      style={[
-                        styles.progressFill,
-                        { width: `${metric.value}%`, backgroundColor: metric.color },
-                      ]}
-                    />
-                  </View>
-                </View>
-              ))}
-            </View>
-
-            <Text style={styles.subHeading}>Recent Allocations</Text>
-            <View style={styles.allocationsList}>
-              {AI_RECENT_ALLOCATIONS.map((alloc) => (
-                <View key={alloc.vehicle} style={styles.allocationCard}>
-                  <View style={styles.allocationTop}>
-                    <Text style={styles.allocationPlate}>{alloc.vehicle}</Text>
-                    <View style={styles.matchBadge}>
-                      <Text style={styles.matchBadgeText}>
-                        {alloc.confidence}% match
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.allocationBottom}>
-                    <Text style={styles.allocationMeta}>Slot: {alloc.slot}</Text>
-                    <Text style={styles.allocationMeta}>{alloc.time}</Text>
-                  </View>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Zone Monitoring (Demo) */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleGroup}>
-                <Text style={styles.sectionIcon}>📡</Text>
-                <Text style={styles.sectionTitle}>Zone Monitoring (Demo)</Text>
-              </View>
-              <View style={[styles.pillBadge, { backgroundColor: '#fef3c7' }]}>
-                <Text style={[styles.pillBadgeText, { color: '#b45309' }]}>
-                  Simulated
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.zonesWrapper}>
-              {zoneMonitoring.map((floorObj) => (
-                <View key={floorObj.floor} style={styles.floorZoneSection}>
-                  <Text style={styles.floorZoneTitle}>{floorObj.floor}</Text>
-                  {floorObj.zones.map((zone) => {
-                    const zStyle = getZoneStyle(zone.status);
-                    const pct = Math.round((zone.occupied / zone.total) * 100);
-                    const filledSegs = Math.floor((zone.occupied / zone.total) * 15);
-                    return (
-                      <View
-                        key={`${floorObj.floor}-${zone.name}`}
-                        style={[
-                          styles.zoneCard,
-                          {
-                            backgroundColor: zStyle.bg,
-                            borderColor: zStyle.border,
-                          },
-                        ]}>
-                        <View style={styles.zoneCardTop}>
-                          <Text style={[styles.zoneName, { color: zStyle.text }]}>
-                            {zone.name}
-                          </Text>
-                          <View style={styles.zonePctPill}>
-                            <Text style={styles.zonePctText}>{pct}%</Text>
-                          </View>
-                        </View>
-                        <View style={styles.zoneCardMid}>
-                          <Text style={[styles.zoneMeta, { color: zStyle.text }]}>
-                            {zone.occupied} / {zone.total} occupied
-                          </Text>
-                          <Text
-                            style={[
-                              styles.zoneAvailText,
-                              { color: zStyle.text },
-                            ]}>
-                            {zone.total - zone.occupied} available
-                          </Text>
-                        </View>
-                        <View style={styles.segmentsRow}>
-                          {Array.from({ length: 15 }).map((_, segIdx) => (
-                            <View
-                              key={segIdx}
-                              style={[
-                                styles.segmentBlock,
-                                {
-                                  backgroundColor:
-                                    segIdx < filledSegs ? zStyle.bar : '#d1d5db',
-                                },
-                              ]}
-                            />
-                          ))}
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Recent Parking Sessions (Demo) */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Recent Parking Sessions</Text>
-              <Text style={styles.countText}>{sessions.length} total</Text>
-            </View>
-
-            <View style={styles.listStack}>
-              {sessions.slice(0, 6).map((session) => {
-                const isActive = session.status === 'Active';
-                return (
-                  <View key={session.id} style={styles.rowCard}>
-                    <View style={styles.rowCardTop}>
-                      <View style={styles.rowIdGroup}>
-                        <Text style={styles.rowPrimaryId}>{session.id}</Text>
-                        <Text style={styles.rowPlateBadge}>{session.vehicle}</Text>
-                      </View>
-                      <View
-                        style={[
-                          styles.statusBadge,
-                          {
-                            backgroundColor: isActive ? '#dcfce7' : '#f3f4f6',
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.statusBadgeText,
-                            { color: isActive ? '#15803d' : '#4b5563' },
-                          ]}>
-                          {session.status}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <View style={styles.rowCardDetails}>
-                      <Text style={styles.rowMetaItem}>
-                        Floor: <Text style={styles.rowMetaBold}>{session.floor}</Text>
-                      </Text>
-                      <Text style={styles.rowMetaItem}>
-                        Slot: <Text style={styles.rowMetaBold}>{session.slot}</Text>
-                      </Text>
-                      <Text style={styles.rowMetaItem}>
-                        In: <Text style={styles.rowMetaBold}>{session.entryTime}</Text>
-                      </Text>
-                      <Text style={styles.rowMetaItem}>
-                        ⏱ <Text style={styles.rowMetaBold}>{session.duration}</Text>
-                      </Text>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Active Bookings (Demo) */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionTitle}>Active Bookings</Text>
-              <Text style={styles.countText}>{bookings.length} bookings</Text>
-            </View>
-
-            <View style={styles.listStack}>
-              {bookings.map((bk) => {
-                const isConfirmed = bk.status === 'Confirmed';
-                return (
-                  <View key={bk.id} style={styles.rowCard}>
-                    <View style={styles.rowCardTop}>
-                      <View>
-                        <Text style={styles.rowPrimaryId}>
-                          {bk.id} • {bk.customer}
-                        </Text>
-                        <Text style={styles.bookingVehicleText}>
-                          {bk.vehicle} • Slot <Text style={styles.rowMetaBold}>{bk.slot}</Text>
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => toggleBookingStatus(bk.id)}
-                        style={[
-                          styles.statusBadge,
-                          {
-                            backgroundColor: isConfirmed ? '#dbeafe' : '#fef9c3',
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.statusBadgeText,
-                            { color: isConfirmed ? '#1d4ed8' : '#a16207' },
-                          ]}>
-                          {bk.status}
-                        </Text>
-                      </Pressable>
-                    </View>
-                    <View style={styles.rowCardDetails}>
-                      <Text style={styles.rowMetaItem}>📅 {bk.date}</Text>
-                      <Text style={styles.rowMetaItem}>🕒 {bk.time}</Text>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Exception Cases (Demo) */}
-          <View style={styles.card}>
-            <View style={styles.sectionHeaderRow}>
-              <View style={styles.sectionTitleGroup}>
-                <Text style={styles.sectionIcon}>⚠️</Text>
-                <Text style={styles.sectionTitle}>Exception Cases (Demo)</Text>
-              </View>
-              <View style={[styles.pillBadge, { backgroundColor: '#fee2e2' }]}>
-                <Text style={[styles.pillBadgeText, { color: '#b91c1c' }]}>
-                  {exceptions.length} Active
-                </Text>
-              </View>
-            </View>
-
-            {exceptions.length === 0 ? (
-              <View style={styles.emptyExceptions}>
-                <Text style={styles.emptyExceptionsText}>
-                  No active exception cases 🎉
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.listStack}>
-                {exceptions.map((ex) => {
-                  const sevColors =
-                    ex.severity === 'High'
-                      ? { bg: '#fee2e2', text: '#b91c1c' }
-                      : ex.severity === 'Medium'
-                        ? { bg: '#ffedd5', text: '#c2410c' }
-                        : { bg: '#fef9c3', text: '#a16207' };
-
-                  return (
-                    <View key={ex.id} style={styles.rowCard}>
-                      <View style={styles.rowCardTop}>
-                        <View style={styles.rowIdGroup}>
-                          <Text style={styles.rowPrimaryId}>{ex.id}</Text>
-                          <Text style={styles.exceptionType}>{ex.type}</Text>
-                        </View>
-                        <View
-                          style={[
-                            styles.statusBadge,
-                            { backgroundColor: sevColors.bg },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.statusBadgeText,
-                              { color: sevColors.text },
-                            ]}>
-                            {ex.severity}
-                          </Text>
-                        </View>
-                      </View>
-                      <View style={styles.exceptionBottomRow}>
-                        <Text style={styles.rowMetaItem}>
-                          Vehicle <Text style={styles.rowMetaBold}>{ex.vehicle}</Text> • Slot{' '}
-                          <Text style={styles.rowMetaBold}>{ex.slot}</Text> • {ex.time}
-                        </Text>
-                        <Pressable
-                          onPress={() => resolveException(ex.id)}
-                          style={styles.resolveActionBtn}>
-                          <Text style={styles.resolveActionText}>Resolve</Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-          </View>
-        </>
-      )}
     </ScrollView>
   );
 }
@@ -1340,34 +967,6 @@ const styles = StyleSheet.create({
     padding: 14,
     paddingBottom: 32,
     gap: 14,
-  },
-  modeSwitchWrap: {
-    flexDirection: 'row',
-    backgroundColor: '#e5e7eb',
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-  },
-  modeBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeBtnLiveActive: {
-    backgroundColor: '#2563eb',
-  },
-  modeBtnDemoActive: {
-    backgroundColor: '#d97706',
-  },
-  modeBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#4b5563',
-  },
-  modeBtnTextActive: {
-    color: '#ffffff',
   },
   connMetaBox: {
     backgroundColor: '#f8fafc',
@@ -1482,6 +1081,61 @@ const styles = StyleSheet.create({
   gateValue: {
     fontSize: 13,
     fontWeight: '800',
+  },
+  gateActionsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    width: '100%',
+    marginTop: 4,
+  },
+  gateActionBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bothGatesRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  bothGateBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gateOpenBtn: {
+    backgroundColor: '#16a34a',
+  },
+  gateCloseBtn: {
+    backgroundColor: '#334155',
+  },
+  gateBtnDisabled: {
+    opacity: 0.45,
+  },
+  gateActionBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  gateWarningNote: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#b91c1c',
+    textAlign: 'center',
+  },
+  gateFeedbackPill: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  gateFeedbackText: {
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   telemetryGrid: {
     flexDirection: 'row',
@@ -1629,45 +1283,6 @@ const styles = StyleSheet.create({
     color: '#64748b',
     lineHeight: 17,
   },
-  demoNoticeBanner: {
-    backgroundColor: '#fffbeb',
-    borderWidth: 1,
-    borderColor: '#fde68a',
-    borderRadius: 12,
-    padding: 12,
-    gap: 3,
-  },
-  demoNoticeTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#92400e',
-  },
-  demoNoticeSub: {
-    fontSize: 12,
-    color: '#b45309',
-    lineHeight: 17,
-  },
-  quickActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  quickBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  quickBtnIcon: {
-    fontSize: 15,
-  },
-  quickBtnText: {
-    color: '#ffffff',
-    fontSize: 13,
-    fontWeight: '700',
-  },
   kpiGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1710,10 +1325,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#111827',
   },
-  kpiTrend: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
   kpiTrendMuted: {
     fontSize: 11,
     color: '#9ca3af',
@@ -1725,10 +1336,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#e5e7eb',
     gap: 14,
-  },
-  aiCard: {
-    borderColor: '#bfdbfe',
-    backgroundColor: '#f8fbff',
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -1762,138 +1369,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  aiMetricsWrap: {
-    gap: 12,
-  },
-  aiMetricItem: {
-    gap: 6,
-  },
-  aiMetricTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  aiMetricLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#374151',
-  },
-  aiMetricVal: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  progressTrack: {
-    height: 8,
-    backgroundColor: '#dbeafe',
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 999,
-  },
   subHeading: {
     fontSize: 13,
     fontWeight: '700',
     color: '#1f2937',
-  },
-  allocationsList: {
-    gap: 8,
-  },
-  allocationCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: '#e5e7eb',
-    gap: 4,
-  },
-  allocationTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  allocationPlate: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#111827',
-  },
-  matchBadge: {
-    backgroundColor: '#f1f5f9',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  matchBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  allocationBottom: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  allocationMeta: {
-    fontSize: 12,
-    color: '#6b7280',
-  },
-  zonesWrapper: {
-    gap: 14,
-  },
-  floorZoneSection: {
-    gap: 8,
-  },
-  floorZoneTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#334155',
-  },
-  zoneCard: {
-    borderWidth: 1,
-    borderRadius: 10,
-    padding: 12,
-    gap: 6,
-  },
-  zoneCardTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  zoneName: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  zonePctPill: {
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  zonePctText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#1f2937',
-  },
-  zoneCardMid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  zoneMeta: {
-    fontSize: 12,
-  },
-  zoneAvailText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  segmentsRow: {
-    flexDirection: 'row',
-    gap: 3,
-    marginTop: 2,
-  },
-  segmentBlock: {
-    flex: 1,
-    height: 7,
-    borderRadius: 2,
   },
   listStack: {
     gap: 10,
@@ -1953,16 +1432,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#1f2937',
   },
-  bookingVehicleText: {
-    fontSize: 12,
-    color: '#4b5563',
-    marginTop: 2,
-  },
-  exceptionType: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#b91c1c',
-  },
   exceptionBottomRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1981,14 +1450,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#16a34a',
-  },
-  emptyExceptions: {
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  emptyExceptionsText: {
-    fontSize: 13,
-    color: '#16a34a',
-    fontWeight: '600',
   },
 });

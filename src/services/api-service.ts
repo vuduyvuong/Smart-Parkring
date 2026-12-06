@@ -99,6 +99,20 @@ export interface BackendOverviewResponse {
   todayStats: TodayHardwareStats;
 }
 
+export type GateControlTarget = 'entry' | 'exit' | 'both';
+export type GateControlAction = 'open' | 'close';
+
+interface GateControlResponse {
+  ok: boolean;
+  topic: string;
+  payload: {
+    gate: GateControlTarget;
+    action: GateControlAction;
+    source: string;
+    requestedAt: string;
+  };
+}
+
 interface ListResponse<T> {
   ok: boolean;
   source: string;
@@ -174,6 +188,17 @@ class ApiService {
   public async acknowledgeAlert(baseUrl: string, id: string): Promise<void> {
     await fetchJson(`${baseUrl}/api/alerts/${encodeURIComponent(id)}/acknowledge`, {
       method: 'PATCH',
+    });
+  }
+
+  public async controlGate(
+    baseUrl: string,
+    gate: GateControlTarget,
+    action: GateControlAction,
+  ): Promise<GateControlResponse> {
+    return fetchJson<GateControlResponse>(`${baseUrl}/api/gates/control`, {
+      method: 'POST',
+      body: JSON.stringify({ gate, action, source: 'mobile_app_api' }),
     });
   }
 }

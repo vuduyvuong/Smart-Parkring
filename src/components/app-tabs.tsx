@@ -22,19 +22,13 @@ export default function AppTabs() {
       <TabList asChild>
         <CustomBottomBar>
           <TabTrigger name="index" href="/" asChild>
-            <BottomTabButton icon="📊" label="Dashboard" />
-          </TabTrigger>
-          <TabTrigger name="check-in" href={'/check-in' as never} asChild>
-            <BottomTabButton icon="📥" label="Check-In" />
-          </TabTrigger>
-          <TabTrigger name="check-out" href={'/check-out' as never} asChild>
-            <BottomTabButton icon="📤" label="Check-Out" />
+            <BottomTabButton icon="📊" label="Tổng quan" />
           </TabTrigger>
           <TabTrigger name="slots" href={'/slots' as never} asChild>
-            <BottomTabButton icon="🅿️" label="Slots" />
+            <BottomTabButton icon="🅿️" label="Bãi xe" />
           </TabTrigger>
           <TabTrigger name="explore" href="/explore" asChild>
-            <BottomTabButton icon="☰" label="More" />
+            <BottomTabButton icon="⚙️" label="Quản lý" />
           </TabTrigger>
         </CustomBottomBar>
       </TabList>

@@ -30,6 +30,8 @@ export const MQTT_TOPICS = [
   "smartparking/alert",
 ] as const;
 
+export const MQTT_COMMAND_TOPIC = "smartparking/command";
+
 export type MQTTTopic = (typeof MQTT_TOPICS)[number];
 
 export type MQTTConnectionState =
