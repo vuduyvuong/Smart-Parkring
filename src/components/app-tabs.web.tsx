@@ -133,6 +133,6 @@ const styles = StyleSheet.create({
   },
   tabLabelActive: {
     color: '#2563eb',
-fontWeight: '700',
+    fontWeight: '700',
   },
 });
