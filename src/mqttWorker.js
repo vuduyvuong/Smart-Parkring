@@ -7,11 +7,22 @@ const TOPICS = [
   'smartparking/event',
   'smartparking/alert',
 ];
+const COMMAND_TOPIC = 'smartparking/command';
 
 const EVENT_META_MAP = {
   SMART_PARKING_ONLINE: { label: 'ESP32 kết nối hệ thống', category: 'system' },
   ENTRY_GATE_OPEN: { label: 'Cổng vào mở', category: 'gate' },
   EXIT_GATE_OPEN: { label: 'Cổng ra mở', category: 'gate' },
+  MANUAL_ENTRY_OPEN: { label: 'Mở cổng vào từ App', category: 'gate' },
+  MANUAL_ENTRY_CLOSE: { label: 'Đóng cổng vào từ App', category: 'gate' },
+  MANUAL_EXIT_OPEN: { label: 'Mở cổng ra từ App', category: 'gate' },
+  MANUAL_EXIT_CLOSE: { label: 'Đóng cổng ra từ App', category: 'gate' },
+  MANUAL_BOTH_OPEN: { label: 'Mở cả 2 cổng từ App', category: 'gate' },
+  MANUAL_BOTH_CLOSE: { label: 'Đóng cả 2 cổng từ App', category: 'gate' },
+  MANUAL_CLOSE_BLOCKED_ALERT: {
+    label: 'Chặn đóng cổng từ App do đang có cảnh báo',
+    category: 'denied',
+  },
   CAR_ENTERED: { label: 'Xe đã vào bãi thành công', category: 'vehicle' },
   CAR_EXITED: { label: 'Xe đã ra khỏi bãi thành công', category: 'vehicle' },
   ENTRY_DENIED_FULL: { label: 'Từ chối xe vào vì bãi đầy', category: 'denied' },
@@ -437,10 +448,30 @@ async function handleEvent(data, nowIso, nowMs) {
   state.events = [eventDoc, ...state.events].slice(0, 100);
 
   // Đồng bộ tức thì state tổng quát từ event trong RAM
-  if (rawEvent === 'ENTRY_GATE_OPEN') {
+  if (rawEvent === 'ENTRY_GATE_OPEN' || rawEvent === 'MANUAL_ENTRY_OPEN') {
     state.status = { ...state.status, entry_gate: 'OPEN', updatedAt: nowIso, updatedAtMs: nowMs };
-  } else if (rawEvent === 'EXIT_GATE_OPEN') {
+  } else if (rawEvent === 'EXIT_GATE_OPEN' || rawEvent === 'MANUAL_EXIT_OPEN') {
     state.status = { ...state.status, exit_gate: 'OPEN', updatedAt: nowIso, updatedAtMs: nowMs };
+  } else if (rawEvent === 'MANUAL_BOTH_OPEN') {
+    state.status = {
+      ...state.status,
+      entry_gate: 'OPEN',
+      exit_gate: 'OPEN',
+      updatedAt: nowIso,
+      updatedAtMs: nowMs,
+    };
+  } else if (rawEvent === 'MANUAL_ENTRY_CLOSE') {
+    state.status = { ...state.status, entry_gate: 'CLOSED', updatedAt: nowIso, updatedAtMs: nowMs };
+  } else if (rawEvent === 'MANUAL_EXIT_CLOSE') {
+    state.status = { ...state.status, exit_gate: 'CLOSED', updatedAt: nowIso, updatedAtMs: nowMs };
+  } else if (rawEvent === 'MANUAL_BOTH_CLOSE') {
+    state.status = {
+      ...state.status,
+      entry_gate: 'CLOSED',
+      exit_gate: 'CLOSED',
+      updatedAt: nowIso,
+      updatedAtMs: nowMs,
+    };
   } else if (rawEvent === 'CAR_ENTERED' || rawEvent === 'ENTRY_TIMEOUT_NO_VEHICLE') {
     state.status = {
       ...state.status,
@@ -725,6 +756,31 @@ function getLiveSnapshot() {
   };
 }
 
+function publishGateCommand({ gate, action, source = 'api' }) {
+  const normalizedGate = typeof gate === 'string' ? gate.trim().toLowerCase() : '';
+  const normalizedAction = typeof action === 'string' ? action.trim().toLowerCase() : '';
+
+  if (!['entry', 'exit', 'both'].includes(normalizedGate)) {
+    throw new Error('Invalid gate target (expected entry, exit, or both)');
+  }
+  if (!['open', 'close'].includes(normalizedAction)) {
+    throw new Error('Invalid gate action (expected open or close)');
+  }
+  if (!client || !state.mqttConnected) {
+    throw new Error('MQTT broker is not connected');
+  }
+
+  const payload = {
+    gate: normalizedGate,
+    action: normalizedAction,
+    source,
+    requestedAt: new Date().toISOString(),
+  };
+
+  client.publish(COMMAND_TOPIC, JSON.stringify(payload), { qos: 0 });
+  return { topic: COMMAND_TOPIC, payload };
+}
+
 module.exports = {
   state,
   hydrateFromFirestore,
@@ -732,4 +788,5 @@ module.exports = {
   getLiveSnapshot,
   computeTodayStats,
   acknowledgeAlertById,
+  publishGateCommand,
 };

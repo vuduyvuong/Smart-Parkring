@@ -11,6 +11,7 @@ const {
   startMqttWorker,
   getLiveSnapshot,
   acknowledgeAlertById,
+  publishGateCommand,
 } = require('./mqttWorker');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -184,6 +185,21 @@ app.patch('/api/alerts/:id/acknowledge', async (req, res) => {
   } catch (err) {
     console.error('[API] acknowledge alert error:', err.message);
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/gates/control', (req, res) => {
+  try {
+    const { gate, action, source } = req.body || {};
+    const result = publishGateCommand({
+      gate,
+      action,
+      source: typeof source === 'string' && source.trim() ? source.trim() : 'mobile_app_api',
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    const isClientErr = err.message.startsWith('Invalid gate');
+    res.status(isClientErr ? 400 : 503).json({ ok: false, error: err.message });
   }
 });
 
