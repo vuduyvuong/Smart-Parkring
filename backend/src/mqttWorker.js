@@ -33,6 +33,7 @@ const EVENT_META_MAP = {
   ENTRY_TIMEOUT_NO_VEHICLE: { label: 'Hết thời gian chờ xe vào', category: 'denied' },
   EXIT_TIMEOUT_NO_VEHICLE: { label: 'Hết thời gian chờ xe ra', category: 'denied' },
   ENVIRONMENT_WARNING: { label: 'Môi trường có cảnh báo', category: 'environment' },
+  AI_EARLY_WARNING: { label: 'AI cảnh báo sớm nguy cơ cháy (35%–70%)', category: 'environment' },
   ENVIRONMENT_NORMAL: { label: 'Môi trường trở lại bình thường', category: 'environment' },
 };
 
@@ -41,7 +42,7 @@ const TELEMETRY_LOG_INTERVAL_MS = Math.max(
   Number(process.env.TELEMETRY_LOG_INTERVAL_MS) || 30000
 );
 const STATUS_HEARTBEAT_MS = 60000;
-const GAS_THRESHOLD = Number(process.env.GAS_THRESHOLD) || 2000;
+const GAS_THRESHOLD = Number(process.env.GAS_THRESHOLD) || 3000;
 const PARKING_CURRENCY = process.env.PARKING_CURRENCY || 'VND';
 const PARKING_HOURLY_RATE = Number(process.env.PARKING_HOURLY_RATE) || 5000;
 
@@ -65,12 +66,18 @@ const state = {
     humidity: null,
     gas: null,
     flame: null,
+    ai_fire_prob: null,
+    ai_level: 'SAFE',
+    ai_fire_alert: false,
     updatedAt: null,
     updatedAtMs: 0,
   },
   alertState: {
     gas_alert: false,
     flame_alert: false,
+    ai_fire_alert: false,
+    ai_level: 'SAFE',
+    ai_fire_prob: null,
     updatedAt: null,
     updatedAtMs: 0,
   },
@@ -109,6 +116,24 @@ function normalizeGate(val) {
   const upper = val.trim().toUpperCase();
   if (upper === 'OPEN' || upper === 'CLOSED') return upper;
   return 'UNKNOWN';
+}
+
+function normalizeAILevel(val, fallback = 'SAFE') {
+  if (typeof val !== 'string') return fallback;
+  const upper = val.trim().toUpperCase();
+  if (upper === 'SAFE' || upper === 'WARNING' || upper === 'FIRE') return upper;
+  return fallback;
+}
+
+function hasActiveCriticalAlert() {
+  return Boolean(
+    state.alertState.gas_alert ||
+      state.alertState.flame_alert ||
+      state.alertState.ai_fire_alert ||
+      state.telemetry.flame === true ||
+      state.telemetry.ai_fire_alert === true ||
+      (state.telemetry.gas !== null && state.telemetry.gas > GAS_THRESHOLD)
+  );
 }
 
 function formatDuration(minutes) {
@@ -179,8 +204,22 @@ function shouldPersistTelemetry(next) {
       next.humidity !== null &&
       lastTelemetryLogged.humidity !== null &&
       Math.abs(next.humidity - lastTelemetryLogged.humidity) >= 5.0;
+    const aiLevelChanged = next.ai_level !== lastTelemetryLogged.ai_level;
+    const bigAiProbJump =
+      next.ai_fire_prob !== null &&
+      lastTelemetryLogged.ai_fire_prob !== null &&
+      Math.abs(next.ai_fire_prob - lastTelemetryLogged.ai_fire_prob) >= 0.15;
 
-    if (crossedThreshold || bigGasJump || bigTempJump || bigHumJump || next.flame === true) {
+    if (
+      crossedThreshold ||
+      bigGasJump ||
+      bigTempJump ||
+      bigHumJump ||
+      next.flame === true ||
+      next.ai_fire_alert === true ||
+      aiLevelChanged ||
+      bigAiProbJump
+    ) {
       return true;
     }
   }
@@ -207,16 +246,38 @@ async function handleTelemetry(data, nowIso, nowMs) {
   const humidity = parseNum(data.humidity);
   const gas = parseNum(data.gas);
   const flame = typeof data.flame === 'boolean' ? data.flame : false;
+  const aiFireProb = parseNum(data.ai_fire_prob);
+  const aiFireAlert =
+    typeof data.ai_fire_alert === 'boolean'
+      ? data.ai_fire_alert
+      : state.telemetry.ai_fire_alert;
+  const aiLevel = normalizeAILevel(
+    data.ai_level,
+    aiFireAlert ? 'FIRE' : state.telemetry.ai_level || 'SAFE'
+  );
 
   const snapshot = {
     temperature: temperature ?? state.telemetry.temperature,
     humidity: humidity ?? state.telemetry.humidity,
     gas: gas ?? state.telemetry.gas,
     flame,
+    ai_fire_prob: aiFireProb ?? state.telemetry.ai_fire_prob,
+    ai_level: aiLevel,
+    ai_fire_alert: aiFireAlert,
     updatedAt: nowIso,
     updatedAtMs: nowMs,
   };
   state.telemetry = snapshot;
+
+  // Dong bo trang thai canh bao tuc thi tu telemetry neu goi alert chua kip den
+  if (typeof data.ai_fire_alert === 'boolean' || data.ai_level !== undefined) {
+    state.alertState = {
+      ...state.alertState,
+      ai_fire_alert: aiFireAlert,
+      ai_level: aiLevel,
+      ai_fire_prob: aiFireProb ?? state.alertState.ai_fire_prob,
+    };
+  }
 
   if (!shouldPersistTelemetry(snapshot)) return;
 
@@ -230,6 +291,9 @@ async function handleTelemetry(data, nowIso, nowMs) {
     gas: snapshot.gas,
     flame: snapshot.flame,
     gasAlert: snapshot.gas !== null ? snapshot.gas > GAS_THRESHOLD : false,
+    aiFireProb: snapshot.ai_fire_prob,
+    aiLevel: snapshot.ai_level,
+    aiFireAlert: snapshot.ai_fire_alert,
     createdAt: nowIso,
     createdAtMs: nowMs,
   };
@@ -519,40 +583,69 @@ async function handleEvent(data, nowIso, nowMs) {
 async function handleAlert(data, nowIso, nowMs) {
   const gasAlert = Boolean(data.gas_alert);
   const flameAlert = Boolean(data.flame_alert);
+  const aiFireAlert = Boolean(data.ai_fire_alert);
+  const aiFireProb = parseNum(data.ai_fire_prob);
+  const aiLevel = normalizeAILevel(
+    data.ai_level,
+    aiFireAlert ? 'FIRE' : 'SAFE'
+  );
 
   state.alertState = {
     gas_alert: gasAlert,
     flame_alert: flameAlert,
+    ai_fire_alert: aiFireAlert,
+    ai_level: aiLevel,
+    ai_fire_prob: aiFireProb ?? state.alertState.ai_fire_prob,
     updatedAt: nowIso,
     updatedAtMs: nowMs,
   };
 
   const db = isFirebaseReady() ? getFirestoreDb() : null;
 
-  if (gasAlert || flameAlert) {
-    const alertType =
-      gasAlert && flameAlert
-        ? 'GAS_AND_FLAME_ALERT'
-        : flameAlert
-          ? 'FLAME_ALERT'
-          : 'GAS_ALERT';
-    const title =
-      gasAlert && flameAlert
-        ? 'Cảnh báo Khí Gas & Phát hiện Lửa'
-        : flameAlert
-          ? 'Cảnh báo Phát hiện Lửa'
-          : 'Cảnh báo Khí Gas (MQ2)';
-    const message =
-      gasAlert && flameAlert
-        ? 'Cảm biến MQ2 và cảm biến lửa đang báo động!'
-        : flameAlert
-          ? 'Phát hiện tín hiệu lửa tại bãi đỗ xe.'
-          : 'Nồng độ khí gas đo từ cảm biến MQ2 vượt ngưỡng an toàn.';
-    const severity = flameAlert ? 'Critical' : 'High';
+  if (gasAlert || flameAlert || aiFireAlert) {
+    const probText =
+      aiFireProb !== null ? ` (${Math.round(aiFireProb * 100)}%)` : '';
+    let alertType = 'GAS_ALERT';
+    let title = 'Cảnh báo Khí Gas (MQ2)';
+    let message = `Nồng độ khí gas đo từ cảm biến MQ2 vượt ngưỡng an toàn (> ${GAS_THRESHOLD}).`;
+    let severity = 'High';
+
+    if (aiFireAlert && (gasAlert || flameAlert)) {
+      alertType = 'AI_AND_SENSOR_ALERT';
+      title = `Khẩn cấp: AI Báo Cháy${probText} & Cảm biến`;
+      message =
+        'TinyML AI và cảm biến phần cứng đồng thời báo cháy! Cả 2 cổng đã tự động mở và khóa đóng từ App.';
+      severity = 'Critical';
+    } else if (aiFireAlert) {
+      alertType = 'AI_FIRE_ALERT';
+      title = `TinyML AI Báo Cháy Sớm${probText}`;
+      message =
+        'Mô hình AI trên ESP32 phát hiện tổ hợp Nhiệt độ – Độ ẩm – Khí Gas có nguy cơ cháy cao! Đã mở 2 cổng & khóa đóng.';
+      severity = 'Critical';
+    } else if (gasAlert && flameAlert) {
+      alertType = 'GAS_AND_FLAME_ALERT';
+      title = 'Cảnh báo Khí Gas & Phát hiện Lửa';
+      message = 'Cảm biến MQ2 và cảm biến lửa đang báo động!';
+      severity = 'Critical';
+    } else if (flameAlert) {
+      alertType = 'FLAME_ALERT';
+      title = 'Cảnh báo Phát hiện Lửa';
+      message = 'Phát hiện tín hiệu lửa tại bãi đỗ xe.';
+      severity = 'Critical';
+    }
 
     const latest = state.alerts[0];
     if (latest && latest.active && !latest.acknowledged && latest.alertType === alertType) {
-      state.alerts[0] = { ...latest, updatedAt: nowIso, updatedAtMs: nowMs };
+      state.alerts[0] = {
+        ...latest,
+        title,
+        message,
+        aiFireAlert,
+        aiFireProb: aiFireProb ?? latest.aiFireProb ?? null,
+        aiLevel,
+        updatedAt: nowIso,
+        updatedAtMs: nowMs,
+      };
       return;
     }
 
@@ -564,6 +657,9 @@ async function handleAlert(data, nowIso, nowMs) {
       severity,
       gasAlert,
       flameAlert,
+      aiFireAlert,
+      aiFireProb,
+      aiLevel,
       active: true,
       acknowledged: false,
       createdAt: nowIso,
@@ -764,10 +860,21 @@ function publishGateCommand({ gate, action, source = 'api' }) {
     throw new Error('Invalid gate target (expected entry, exit, or both)');
   }
   if (!['open', 'close'].includes(normalizedAction)) {
-    throw new Error('Invalid gate action (expected open or close)');
+    const err = new Error('Invalid gate action (expected open or close)');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (normalizedAction === 'close' && hasActiveCriticalAlert()) {
+    const err = new Error(
+      'Đang có cảnh báo cháy (AI/Lửa/Khí Gas) — hệ thống khóa lệnh đóng cổng để đảm bảo thoát hiểm!'
+    );
+    err.statusCode = 409;
+    throw err;
   }
   if (!client || !state.mqttConnected) {
-    throw new Error('MQTT broker is not connected');
+    const err = new Error('MQTT broker is not connected');
+    err.statusCode = 503;
+    throw err;
   }
 
   const payload = {

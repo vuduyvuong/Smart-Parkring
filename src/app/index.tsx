@@ -132,7 +132,7 @@ export default function DashboardScreen() {
     if (action === 'close' && hasActiveEnvAlert) {
       showGateFeedback(
         false,
-        '⛔ Đang có cảnh báo lửa/khí gas — khóa lệnh đóng barie để thoát hiểm',
+        '⛔ Đang có cảnh báo cháy (AI/Lửa/Khí Gas) — khóa lệnh đóng barie để thoát hiểm',
       );
       return;
     }
@@ -161,16 +161,43 @@ export default function DashboardScreen() {
   const exitGateUi = getGateVisual(liveStatus.exit_gate);
   const gasExceededFromTelemetry =
     liveTelemetry.gas !== null && liveTelemetry.gas > ESP32_GAS_THRESHOLD;
+  const aiFireProbValue =
+    liveTelemetry.ai_fire_prob ?? liveAlertState.ai_fire_prob;
+  const aiFireProbPct =
+    aiFireProbValue !== null ? Math.round(aiFireProbValue * 100) : null;
+  const aiFireAlertActive =
+    liveAlertState.ai_fire_alert || liveTelemetry.ai_fire_alert;
+  const aiLevel = aiFireAlertActive
+    ? 'FIRE'
+    : liveTelemetry.ai_level !== 'SAFE'
+      ? liveTelemetry.ai_level
+      : liveAlertState.ai_level;
   const hasActiveEnvAlert =
     liveAlertState.gas_alert ||
     liveAlertState.flame_alert ||
+    aiFireAlertActive ||
+    liveTelemetry.flame === true ||
     gasExceededFromTelemetry;
+  const hasAiEarlyWarning = !hasActiveEnvAlert && aiLevel === 'WARNING';
   const isEnvVerifiedSafe =
     !hasActiveEnvAlert &&
+    !hasAiEarlyWarning &&
     (liveAlertState.hasReceivedAlert ||
       (liveTelemetry.hasReceivedTelemetry &&
         liveTelemetry.gas !== null &&
         liveTelemetry.gas <= ESP32_GAS_THRESHOLD));
+  const activeAlertReasons: string[] = [];
+  if (aiFireAlertActive) {
+    activeAlertReasons.push(
+      `TinyML AI báo cháy${aiFireProbPct !== null ? ` (${aiFireProbPct}%)` : ''}`,
+    );
+  }
+  if (liveAlertState.gas_alert || gasExceededFromTelemetry) {
+    activeAlertReasons.push(`Khí Gas vượt ngưỡng > ${ESP32_GAS_THRESHOLD}`);
+  }
+  if (liveAlertState.flame_alert || liveTelemetry.flame === true) {
+    activeAlertReasons.push('Phát hiện lửa (flame: true)');
+  }
 
   return (
     <ScrollView
@@ -494,7 +521,7 @@ export default function DashboardScreen() {
 
             {hasActiveEnvAlert && (
               <Text style={styles.gateWarningNote}>
-                🔥 Đang có cảnh báo lửa/gas — khóa lệnh đóng cửa từ App để đảm bảo an toàn.
+                🔥 Đang có cảnh báo cháy ({activeAlertReasons.join(' • ')}) — 2 cổng mở khẩn cấp & khóa lệnh đóng từ App.
               </Text>
             )}
 
@@ -605,6 +632,74 @@ export default function DashboardScreen() {
               </View>
             </View>
 
+            {/* Thanh đánh giá nguy cơ cháy từ TinyML AI trên ESP32 */}
+            <View
+              style={[
+                styles.aiRiskBox,
+                aiLevel === 'FIRE'
+                  ? { backgroundColor: '#fef2f2', borderColor: '#fca5a5' }
+                  : aiLevel === 'WARNING'
+                    ? { backgroundColor: '#fffbeb', borderColor: '#fcd34d' }
+                    : { backgroundColor: '#f8fafc', borderColor: '#e2e8f0' },
+              ]}>
+              <View style={styles.aiRiskHeader}>
+                <Text style={styles.aiRiskTitle}>
+                  🤖 Nguy cơ cháy TinyML AI (ESP32)
+                </Text>
+                <View
+                  style={[
+                    styles.pillBadge,
+                    {
+                      backgroundColor:
+                        aiLevel === 'FIRE'
+                          ? '#fee2e2'
+                          : aiLevel === 'WARNING'
+                            ? '#fef3c7'
+                            : '#dcfce7',
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.pillBadgeText,
+                      {
+                        color:
+                          aiLevel === 'FIRE'
+                            ? '#b91c1c'
+                            : aiLevel === 'WARNING'
+                              ? '#b45309'
+                              : '#15803d',
+                      },
+                    ]}>
+                    {aiFireProbPct !== null ? `${aiFireProbPct}% • ` : ''}
+                    {aiLevel === 'FIRE'
+                      ? 'BÁO CHÁY'
+                      : aiLevel === 'WARNING'
+                        ? 'CẢNH BÁO SỚM'
+                        : 'AN TOÀN'}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.aiProgressTrack}>
+                <View
+                  style={[
+                    styles.aiProgressFill,
+                    {
+                      width: `${Math.min(100, Math.max(0, aiFireProbPct ?? 0))}%`,
+                      backgroundColor:
+                        aiLevel === 'FIRE'
+                          ? '#dc2626'
+                          : aiLevel === 'WARNING'
+                            ? '#f59e0b'
+                            : '#16a34a',
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.aiRiskMeta}>
+                Cấp 0: &lt;35% An toàn • Cấp 1: 35–70% Bíp cảnh báo • Cấp 2: ≥70% Mở 2 cổng &amp; khóa đóng App
+              </Text>
+            </View>
+
             {/* Lịch sử nhiệt độ / độ ẩm / khí gas đã lưu lên Firebase */}
             <View style={styles.subSectionDivider} />
             <View style={styles.sectionHeaderRow}>
@@ -633,9 +728,15 @@ export default function DashboardScreen() {
                     <Text
                       style={[
                         styles.telemetryLogVal,
-                        log.gasAlert && { color: '#dc2626', fontWeight: '800' },
+                        (log.gasAlert || log.aiFireAlert) && {
+                          color: '#dc2626',
+                          fontWeight: '800',
+                        },
                       ]}>
                       Gas: {log.gas !== null ? log.gas : '--'}
+                      {typeof log.aiFireProb === 'number'
+                        ? ` • AI ${Math.round(log.aiFireProb * 100)}%`
+                        : ''}
                     </Text>
                   </View>
                 ))}
@@ -738,17 +839,24 @@ export default function DashboardScreen() {
           <View
             style={[
               styles.card,
-              hasActiveEnvAlert && {
-                borderColor: '#ef4444',
-                backgroundColor: '#fef2f2',
-              },
+              hasActiveEnvAlert
+                ? {
+                    borderColor: '#ef4444',
+                    backgroundColor: '#fef2f2',
+                  }
+                : hasAiEarlyWarning
+                  ? {
+                      borderColor: '#f59e0b',
+                      backgroundColor: '#fffbeb',
+                    }
+                  : null,
             ]}>
             <View style={styles.sectionHeaderRow}>
               <View style={styles.sectionTitleGroup}>
                 <Text style={styles.sectionIcon}>
-                  {hasActiveEnvAlert ? '🚨' : '🛡️'}
+                  {hasActiveEnvAlert ? '🚨' : hasAiEarlyWarning ? '⚠️' : '🛡️'}
                 </Text>
-                <Text style={styles.sectionTitle}>Cảnh báo Môi trường</Text>
+                <Text style={styles.sectionTitle}>Cảnh báo Môi trường &amp; AI</Text>
               </View>
               <View
                 style={[
@@ -756,9 +864,11 @@ export default function DashboardScreen() {
                   {
                     backgroundColor: hasActiveEnvAlert
                       ? '#fee2e2'
-                      : isEnvVerifiedSafe
-                        ? '#dcfce7'
-                        : '#f3f4f6',
+                      : hasAiEarlyWarning
+                        ? '#fef3c7'
+                        : isEnvVerifiedSafe
+                          ? '#dcfce7'
+                          : '#f3f4f6',
                   },
                 ]}>
                 <Text
@@ -767,16 +877,20 @@ export default function DashboardScreen() {
                     {
                       color: hasActiveEnvAlert
                         ? '#b91c1c'
-                        : isEnvVerifiedSafe
-                          ? '#15803d'
-                          : '#6b7280',
+                        : hasAiEarlyWarning
+                          ? '#b45309'
+                          : isEnvVerifiedSafe
+                            ? '#15803d'
+                            : '#6b7280',
                     },
                   ]}>
                   {hasActiveEnvAlert
-                    ? 'CẢNH BÁO'
-                    : isEnvVerifiedSafe
-                      ? 'An toàn'
-                      : 'Chờ dữ liệu'}
+                    ? 'KHẨN CẤP'
+                    : hasAiEarlyWarning
+                      ? 'CẢNH BÁO SỚM'
+                      : isEnvVerifiedSafe
+                        ? 'An toàn'
+                        : 'Chờ dữ liệu'}
                 </Text>
               </View>
             </View>
@@ -787,14 +901,18 @@ export default function DashboardScreen() {
                 {
                   backgroundColor: hasActiveEnvAlert
                     ? '#fee2e2'
-                    : isEnvVerifiedSafe
-                      ? '#f0fdf4'
-                      : '#f9fafb',
+                    : hasAiEarlyWarning
+                      ? '#fef3c7'
+                      : isEnvVerifiedSafe
+                        ? '#f0fdf4'
+                        : '#f9fafb',
                   borderColor: hasActiveEnvAlert
                     ? '#fca5a5'
-                    : isEnvVerifiedSafe
-                      ? '#bbf7d0'
-                      : '#e5e7eb',
+                    : hasAiEarlyWarning
+                      ? '#fcd34d'
+                      : isEnvVerifiedSafe
+                        ? '#bbf7d0'
+                        : '#e5e7eb',
                 },
               ]}>
               <Text
@@ -803,35 +921,26 @@ export default function DashboardScreen() {
                   {
                     color: hasActiveEnvAlert
                       ? '#991b1b'
-                      : isEnvVerifiedSafe
-                        ? '#166534'
-                        : '#4b5563',
+                      : hasAiEarlyWarning
+                        ? '#92400e'
+                        : isEnvVerifiedSafe
+                          ? '#166534'
+                          : '#4b5563',
                   },
                 ]}>
                 {hasActiveEnvAlert
-                  ? `Phát hiện cảnh báo: ${
-                      liveAlertState.gas_alert || gasExceededFromTelemetry
-                        ? `Khí Gas vượt ngưỡng > ${ESP32_GAS_THRESHOLD}`
-                        : ''
-                    }${
-                      (liveAlertState.gas_alert || gasExceededFromTelemetry) &&
-                      liveAlertState.flame_alert
-                        ? ' & '
-                        : ''
-                    }${
-                      liveAlertState.flame_alert
-                        ? 'Phát hiện lửa (flame_alert: true)'
-                        : ''
-                    }`
-                  : liveAlertState.hasReceivedAlert
-                    ? `Môi trường an toàn (gas_alert: false, flame_alert: false)${
-                        liveAlertState.updatedTimeText
-                          ? ` • Lúc ${liveAlertState.updatedTimeText}`
-                          : ''
-                      }`
-                    : isEnvVerifiedSafe
-                      ? `Bình thường — Gas hiện tại ${liveTelemetry.gas} <= ${ESP32_GAS_THRESHOLD} (topic alert chỉ gửi khi đổi trạng thái)`
-                      : 'Đang lắng nghe smartparking/alert (gas_alert, flame_alert).'}
+                  ? `PHÁT HIỆN NGUY HIỂM: ${activeAlertReasons.join(' & ')}. Cả 2 cổng đã tự mở và KHÓA lệnh đóng từ App!`
+                  : hasAiEarlyWarning
+                    ? `TinyML AI cảnh báo sớm (${aiFireProbPct ?? '--'}%): Có dấu hiệu khí thải/nhiệt ẩm tăng — còi bíp nhẹ, barie vẫn đóng.`
+                    : liveAlertState.hasReceivedAlert
+                      ? `Môi trường an toàn (AI: ${aiFireProbPct !== null ? `${aiFireProbPct}% ` : ''}${aiLevel}, gas_alert: false, flame_alert: false)${
+                          liveAlertState.updatedTimeText
+                            ? ` • Lúc ${liveAlertState.updatedTimeText}`
+                            : ''
+                        }`
+                      : isEnvVerifiedSafe
+                        ? `Bình thường — AI ${aiFireProbPct !== null ? `${aiFireProbPct}% (${aiLevel})` : 'An toàn'} • Gas ${liveTelemetry.gas} <= ${ESP32_GAS_THRESHOLD}`
+                        : 'Đang lắng nghe smartparking/alert (ai_fire_alert, gas_alert, flame_alert).'}
               </Text>
             </View>
 
@@ -1259,6 +1368,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 18,
+  },
+  aiRiskBox: {
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+  aiRiskHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  aiRiskTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0f172a',
+    flex: 1,
+  },
+  aiProgressTrack: {
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#e2e8f0',
+    overflow: 'hidden',
+  },
+  aiProgressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
+  aiRiskMeta: {
+    fontSize: 11,
+    color: '#64748b',
   },
   clearLinkText: {
     fontSize: 12,

@@ -1,4 +1,5 @@
 import {
+  AIRiskLevel,
   apiService,
   BackendAlertItem,
   BackendEventItem,
@@ -9,6 +10,7 @@ import {
   DEFAULT_BACKEND_PORT,
   GateControlAction,
   GateControlTarget,
+  HardwareAlertType,
   TodayHardwareStats,
 } from "@/services/api-service";
 import {
@@ -31,7 +33,7 @@ import React, {
   useState,
 } from "react";
 
-export type { GateControlAction, GateControlTarget };
+export type { AIRiskLevel, GateControlAction, GateControlTarget };
 
 export type GateState = "OPEN" | "CLOSED" | "UNKNOWN";
 
@@ -51,6 +53,9 @@ export interface LiveTelemetry {
   humidity: number | null;
   gas: number | null;
   flame: boolean | null;
+  ai_fire_prob: number | null;
+  ai_level: AIRiskLevel;
+  ai_fire_alert: boolean;
   hasReceivedTelemetry: boolean;
   updatedAt: string | null;
   updatedTimeText: string | null;
@@ -79,6 +84,9 @@ export interface HardwareEventItem {
 export interface LiveAlertState {
   gas_alert: boolean;
   flame_alert: boolean;
+  ai_fire_alert: boolean;
+  ai_level: AIRiskLevel;
+  ai_fire_prob: number | null;
   hasReceivedAlert: boolean;
   updatedAt: string | null;
   updatedTimeText: string | null;
@@ -86,12 +94,15 @@ export interface LiveAlertState {
 
 export interface HardwareAlertItem {
   id: string;
-  alertType: "GAS_ALERT" | "FLAME_ALERT" | "GAS_AND_FLAME_ALERT";
+  alertType: HardwareAlertType;
   title: string;
   message: string;
   severity: "High" | "Critical";
   gasAlert: boolean;
   flameAlert: boolean;
+  aiFireAlert: boolean;
+  aiFireProb?: number | null;
+  aiLevel?: AIRiskLevel;
   receivedAt: string;
   timeText: string;
   active: boolean;
@@ -167,8 +178,10 @@ interface ParkingContextValue {
   setSearchQuery: (q: string) => void;
 }
 
-export const ESP32_GAS_THRESHOLD = 2000;
+export const ESP32_GAS_THRESHOLD = 3000;
 export const ESP32_GAS_ADC_MAX = 4095;
+export const ESP32_AI_WARNING_THRESHOLD = 0.35;
+export const ESP32_AI_FIRE_THRESHOLD = 0.7;
 
 const EVENT_META_MAP: Record<
   string,
@@ -254,6 +267,10 @@ const EVENT_META_MAP: Record<
     label: "Môi trường có cảnh báo",
     category: "environment",
   },
+  AI_EARLY_WARNING: {
+    label: "AI cảnh báo sớm nguy cơ cháy (35%–70%)",
+    category: "environment",
+  },
   ENVIRONMENT_NORMAL: {
     label: "Môi trường trở lại bình thường",
     category: "environment",
@@ -281,6 +298,18 @@ function normalizeGateState(val: unknown): GateState {
   if (upper === "OPEN") return "OPEN";
   if (upper === "CLOSED") return "CLOSED";
   return "UNKNOWN";
+}
+
+function normalizeAILevel(
+  val: unknown,
+  fallback: AIRiskLevel = "SAFE",
+): AIRiskLevel {
+  if (typeof val !== "string") return fallback;
+  const upper = val.trim().toUpperCase();
+  if (upper === "SAFE" || upper === "WARNING" || upper === "FIRE") {
+    return upper;
+  }
+  return fallback;
 }
 
 function formatTimeFromIso(iso: string | null | undefined): string | null {
@@ -321,6 +350,9 @@ function mapBackendAlertToItem(alt: BackendAlertItem): HardwareAlertItem {
     severity: alt.severity,
     gasAlert: alt.gasAlert,
     flameAlert: alt.flameAlert,
+    aiFireAlert: Boolean(alt.aiFireAlert),
+    aiFireProb: alt.aiFireProb ?? null,
+    aiLevel: alt.aiLevel,
     receivedAt: alt.createdAt,
     timeText: formatTimeFromIso(alt.createdAt) ?? "--:--",
     active: alt.active,
@@ -331,12 +363,35 @@ function mapBackendAlertToItem(alt: BackendAlertItem): HardwareAlertItem {
 function buildHardwareAlertDetails(
   gasAlert: boolean,
   flameAlert: boolean,
+  aiFireAlert: boolean,
+  aiFireProb?: number | null,
 ): {
   alertType: HardwareAlertItem["alertType"];
   title: string;
   message: string;
   severity: HardwareAlertItem["severity"];
 } {
+  const probText =
+    typeof aiFireProb === "number" ? ` (${Math.round(aiFireProb * 100)}%)` : "";
+
+  if (aiFireAlert && (gasAlert || flameAlert)) {
+    return {
+      alertType: "AI_AND_SENSOR_ALERT",
+      title: `Khẩn cấp: AI Báo Cháy${probText} & Cảm biến`,
+      message:
+        "TinyML AI và cảm biến phần cứng đồng thời báo cháy! Cả 2 cổng đã mở & khóa đóng từ App.",
+      severity: "Critical",
+    };
+  }
+  if (aiFireAlert) {
+    return {
+      alertType: "AI_FIRE_ALERT",
+      title: `TinyML AI Báo Cháy Sớm${probText}`,
+      message:
+        "AI trên ESP32 phát hiện nguy cơ cháy cao từ tổ hợp Nhiệt độ – Độ ẩm – Gas! Đã tự mở 2 cổng & khóa đóng.",
+      severity: "Critical",
+    };
+  }
   if (gasAlert && flameAlert) {
     return {
       alertType: "GAS_AND_FLAME_ALERT",
@@ -356,7 +411,7 @@ function buildHardwareAlertDetails(
   return {
     alertType: "GAS_ALERT",
     title: "Cảnh báo Khí Gas (MQ2)",
-    message: "Nồng độ khí gas đo từ cảm biến MQ2 vượt ngưỡng an toàn.",
+    message: `Nồng độ khí gas đo từ cảm biến MQ2 vượt ngưỡng dự phòng (> ${ESP32_GAS_THRESHOLD}).`,
     severity: "High",
   };
 }
@@ -377,6 +432,9 @@ const INITIAL_LIVE_TELEMETRY: LiveTelemetry = {
   humidity: null,
   gas: null,
   flame: null,
+  ai_fire_prob: null,
+  ai_level: "SAFE",
+  ai_fire_alert: false,
   hasReceivedTelemetry: false,
   updatedAt: null,
   updatedTimeText: null,
@@ -385,6 +443,9 @@ const INITIAL_LIVE_TELEMETRY: LiveTelemetry = {
 const INITIAL_LIVE_ALERT_STATE: LiveAlertState = {
   gas_alert: false,
   flame_alert: false,
+  ai_fire_alert: false,
+  ai_level: "SAFE",
+  ai_fire_prob: null,
   hasReceivedAlert: false,
   updatedAt: null,
   updatedTimeText: null,
@@ -456,10 +517,16 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
   );
   const [notificationsEnabled, setNotificationsEnabled] =
     useState<boolean>(false);
-  const notifiedEnvStateRef = useRef<{ gas: boolean; flame: boolean }>({
+  const notifiedEnvStateRef = useRef<{
+    gas: boolean;
+    flame: boolean;
+    aiFire: boolean;
+  }>({
     gas: false,
     flame: false,
+    aiFire: false,
   });
+  const criticalAlertActiveRef = useRef<boolean>(false);
 
   // Điều hướng & tìm kiếm
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
@@ -523,14 +590,41 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
       if (overview.telemetry && overview.telemetry.updatedAt) {
         setLiveTelemetry((prev) => {
           if (prev.hasReceivedTelemetry && prev.updatedAt) return prev;
+          const aiAlert = Boolean(overview.telemetry.ai_fire_alert);
           return {
             temperature: overview.telemetry.temperature,
             humidity: overview.telemetry.humidity,
             gas: overview.telemetry.gas,
             flame: overview.telemetry.flame,
+            ai_fire_prob: overview.telemetry.ai_fire_prob ?? null,
+            ai_level: normalizeAILevel(
+              overview.telemetry.ai_level,
+              aiAlert ? "FIRE" : "SAFE",
+            ),
+            ai_fire_alert: aiAlert,
             hasReceivedTelemetry: true,
             updatedAt: overview.telemetry.updatedAt,
             updatedTimeText: formatTimeFromIso(overview.telemetry.updatedAt),
+          };
+        });
+      }
+
+      if (overview.alertState && overview.alertState.updatedAt) {
+        setLiveAlertState((prev) => {
+          if (prev.hasReceivedAlert && prev.updatedAt) return prev;
+          const aiAlert = Boolean(overview.alertState.ai_fire_alert);
+          return {
+            gas_alert: Boolean(overview.alertState.gas_alert),
+            flame_alert: Boolean(overview.alertState.flame_alert),
+            ai_fire_alert: aiAlert,
+            ai_level: normalizeAILevel(
+              overview.alertState.ai_level,
+              aiAlert ? "FIRE" : "SAFE",
+            ),
+            ai_fire_prob: overview.alertState.ai_fire_prob ?? null,
+            hasReceivedAlert: true,
+            updatedAt: overview.alertState.updatedAt,
+            updatedTimeText: formatTimeFromIso(overview.alertState.updatedAt),
           };
         });
       }
@@ -598,28 +692,50 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
   );
 
   const maybeNotifyEnvHazard = useCallback(
-    (nextGas: boolean, nextFlame: boolean, gasValue?: number | null) => {
+    (
+      nextGas: boolean,
+      nextFlame: boolean,
+      nextAiFire: boolean,
+      gasValue?: number | null,
+      aiFireProb?: number | null,
+    ) => {
       const prev = notifiedEnvStateRef.current;
       const newFlame = nextFlame && !prev.flame;
       const newGas = nextGas && !prev.gas;
+      const newAiFire = nextAiFire && !prev.aiFire;
 
-      notifiedEnvStateRef.current = { gas: nextGas, flame: nextFlame };
+      notifiedEnvStateRef.current = {
+        gas: nextGas,
+        flame: nextFlame,
+        aiFire: nextAiFire,
+      };
 
-      if (!newFlame && !newGas) {
+      if (!newFlame && !newGas && !newAiFire) {
         return;
       }
 
-      let title = "⚠️ CẢNH BÁO KHÍ GAS CAO (MQ2)!";
-      let body = `Nồng độ khí gas${typeof gasValue === "number" ? ` (${gasValue})` : ""} vượt ngưỡng an toàn (> ${ESP32_GAS_THRESHOLD}).`;
+      const probPct =
+        typeof aiFireProb === "number" ? `${Math.round(aiFireProb * 100)}%` : "";
 
-      if (nextFlame && nextGas) {
+      let title = "⚠️ CẢNH BÁO KHÍ GAS CAO (MQ2)!";
+      let body = `Nồng độ khí gas${typeof gasValue === "number" ? ` (${gasValue})` : ""} vượt ngưỡng an toàn (> ${ESP32_GAS_THRESHOLD}). Cả 2 cổng đã mở & khóa đóng.`;
+
+      if (nextAiFire && (nextFlame || nextGas)) {
+        title = `🚨 KHẨN CẤP: AI BÁO CHÁY ${probPct} & CẢM BIẾN!`;
+        body =
+          "TinyML AI và cảm biến phần cứng đồng thời báo cháy! Cả 2 barie đã tự mở khẩn cấp và khóa lệnh đóng từ App.";
+      } else if (nextAiFire) {
+        title = `🤖🔥 TINYML AI BÁO CHÁY SỚM (${probPct || "≥70%"})!`;
+        body =
+          "AI trên ESP32 phát hiện nguy cơ cháy cao! Cả 2 cổng đã tự động mở và khóa không cho đóng từ App.";
+      } else if (nextFlame && nextGas) {
         title = "🚨 KHẨN CẤP: PHÁT HIỆN LỬA & KHÍ GAS!";
         body =
           "Hệ thống phát hiện lửa và khí gas vượt ngưỡng! Cả 2 cửa đã tự động mở để thoát hiểm.";
       } else if (nextFlame) {
         title = "🔥 CẢNH BÁO PHÁT HIỆN LỬA!";
         body =
-          "Cảm biến phát hiện tín hiệu lửa tại bãi đỗ xe! Hãy kiểm tra ngay.";
+          "Cảm biến phát hiện tín hiệu lửa tại bãi đỗ xe! Cả 2 cửa đã tự động mở và khóa đóng.";
       }
 
       void notificationService
@@ -630,6 +746,7 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
             type: "env-alert",
             gasAlert: nextGas,
             flameAlert: nextFlame,
+            aiFireAlert: nextAiFire,
           },
         })
         .then((sent) => {
@@ -686,16 +803,45 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
           const gas = parseFiniteNumber(data.gas);
           const flame =
             typeof data.flame === "boolean" ? data.flame : null;
+          const aiFireProb = parseFiniteNumber(data.ai_fire_prob);
+          const aiFireAlert =
+            typeof data.ai_fire_alert === "boolean"
+              ? data.ai_fire_alert
+              : null;
+          const aiLevel =
+            typeof data.ai_level === "string"
+              ? normalizeAILevel(data.ai_level)
+              : null;
 
-          setLiveTelemetry((prev) => ({
-            temperature: temperature ?? prev.temperature,
-            humidity: humidity ?? prev.humidity,
-            gas: gas ?? prev.gas,
-            flame: flame ?? prev.flame,
-            hasReceivedTelemetry: true,
-            updatedAt: payload.receivedAt,
-            updatedTimeText: payload.timestamp,
-          }));
+          setLiveTelemetry((prev) => {
+            const nextAiAlert = aiFireAlert ?? prev.ai_fire_alert;
+            const nextAiLevel =
+              aiLevel ?? (nextAiAlert ? "FIRE" : prev.ai_level);
+            return {
+              temperature: temperature ?? prev.temperature,
+              humidity: humidity ?? prev.humidity,
+              gas: gas ?? prev.gas,
+              flame: flame ?? prev.flame,
+              ai_fire_prob: aiFireProb ?? prev.ai_fire_prob,
+              ai_level: nextAiLevel,
+              ai_fire_alert: nextAiAlert,
+              hasReceivedTelemetry: true,
+              updatedAt: payload.receivedAt,
+              updatedTimeText: payload.timestamp,
+            };
+          });
+
+          if (aiFireAlert !== null || aiLevel !== null || aiFireProb !== null) {
+            setLiveAlertState((prev) => {
+              const nextAiAlert = aiFireAlert ?? prev.ai_fire_alert;
+              return {
+                ...prev,
+                ai_fire_alert: nextAiAlert,
+                ai_level: aiLevel ?? (nextAiAlert ? "FIRE" : prev.ai_level),
+                ai_fire_prob: aiFireProb ?? prev.ai_fire_prob,
+              };
+            });
+          }
 
           const nextGasHazard =
             gas !== null
@@ -703,7 +849,17 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
               : notifiedEnvStateRef.current.gas;
           const nextFlameHazard =
             flame !== null ? flame : notifiedEnvStateRef.current.flame;
-          maybeNotifyEnvHazard(nextGasHazard, nextFlameHazard, gas);
+          const nextAiFireHazard =
+            aiFireAlert !== null
+              ? aiFireAlert
+              : notifiedEnvStateRef.current.aiFire;
+          maybeNotifyEnvHazard(
+            nextGasHazard,
+            nextFlameHazard,
+            nextAiFireHazard,
+            gas,
+            aiFireProb,
+          );
           break;
         }
 
@@ -886,19 +1042,39 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
         case "smartparking/alert": {
           const gasAlert = Boolean(data.gas_alert);
           const flameAlert = Boolean(data.flame_alert);
+          const aiFireAlert = Boolean(data.ai_fire_alert);
+          const aiFireProb = parseFiniteNumber(data.ai_fire_prob);
+          const aiLevel = normalizeAILevel(
+            data.ai_level,
+            aiFireAlert ? "FIRE" : "SAFE",
+          );
 
           setLiveAlertState({
             gas_alert: gasAlert,
             flame_alert: flameAlert,
+            ai_fire_alert: aiFireAlert,
+            ai_level: aiLevel,
+            ai_fire_prob: aiFireProb,
             hasReceivedAlert: true,
             updatedAt: payload.receivedAt,
             updatedTimeText: payload.timestamp,
           });
 
-          maybeNotifyEnvHazard(gasAlert, flameAlert);
+          maybeNotifyEnvHazard(
+            gasAlert,
+            flameAlert,
+            aiFireAlert,
+            undefined,
+            aiFireProb,
+          );
 
-          if (gasAlert || flameAlert) {
-            const details = buildHardwareAlertDetails(gasAlert, flameAlert);
+          if (gasAlert || flameAlert || aiFireAlert) {
+            const details = buildHardwareAlertDetails(
+              gasAlert,
+              flameAlert,
+              aiFireAlert,
+              aiFireProb,
+            );
             setHardwareAlerts((prev) => {
               const latest = prev[0];
               if (
@@ -910,6 +1086,11 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
                 return [
                   {
                     ...latest,
+                    title: details.title,
+                    message: details.message,
+                    aiFireAlert,
+                    aiFireProb,
+                    aiLevel,
                     receivedAt: payload.receivedAt,
                     timeText: payload.timestamp,
                   },
@@ -922,6 +1103,9 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
                 ...details,
                 gasAlert,
                 flameAlert,
+                aiFireAlert,
+                aiFireProb,
+                aiLevel,
                 receivedAt: payload.receivedAt,
                 timeText: payload.timestamp,
                 active: true,
@@ -1021,11 +1205,34 @@ export function ParkingProvider({ children }: { children: React.ReactNode }) {
     return mqttService.publish(topic, data);
   };
 
+  // Luon cap nhat ref trang thai canh bao khan cap de chan lenh dong cong o tang service
+  useEffect(() => {
+    const gasExceeded =
+      liveTelemetry.gas !== null && liveTelemetry.gas > ESP32_GAS_THRESHOLD;
+    criticalAlertActiveRef.current = Boolean(
+      liveAlertState.gas_alert ||
+        liveAlertState.flame_alert ||
+        liveAlertState.ai_fire_alert ||
+        liveTelemetry.flame === true ||
+        liveTelemetry.ai_fire_alert ||
+        gasExceeded,
+    );
+  }, [liveAlertState, liveTelemetry]);
+
   const sendGateCommand = useCallback(
     async (
       gate: GateControlTarget,
       action: GateControlAction,
     ): Promise<{ ok: boolean; via: "mqtt" | "api" | "none"; message: string }> => {
+      if (action === "close" && criticalAlertActiveRef.current) {
+        return {
+          ok: false,
+          via: "none",
+          message:
+            "⛔ Đang có cảnh báo cháy (AI/Lửa/Khí Gas) — khóa lệnh đóng barie để thoát hiểm",
+        };
+      }
+
       const gateLabel =
         gate === "entry"
           ? "Cổng vào"

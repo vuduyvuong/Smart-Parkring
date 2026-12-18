@@ -198,8 +198,13 @@ app.post('/api/gates/control', (req, res) => {
     });
     res.json({ ok: true, ...result });
   } catch (err) {
-    const isClientErr = err.message.startsWith('Invalid gate');
-    res.status(isClientErr ? 400 : 503).json({ ok: false, error: err.message });
+    const statusCode =
+      typeof err.statusCode === 'number'
+        ? err.statusCode
+        : err.message.startsWith('Invalid gate')
+          ? 400
+          : 503;
+    res.status(statusCode).json({ ok: false, error: err.message });
   }
 });
 

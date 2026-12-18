@@ -376,16 +376,16 @@ export default function ManagementHubScreen() {
                   Subscribed Topics (ESP32 → App):
                 </Text>
                 <Text style={styles.topicLine}>
-                  • smartparking/telemetry (temperature, humidity, gas, flame)
+                  • smartparking/telemetry (temperature, humidity, gas, flame, ai_fire_prob, ai_level, ai_fire_alert)
                 </Text>
                 <Text style={styles.topicLine}>
                   • smartparking/status (capacity, occupied, available, entry_gate, exit_gate)
                 </Text>
                 <Text style={styles.topicLine}>
-                  • smartparking/event (CAR_ENTERED, CAR_EXITED, RFID_INVALID...)
+                  • smartparking/event (CAR_ENTERED, CAR_EXITED, AI_EARLY_WARNING, MANUAL_CLOSE_BLOCKED_ALERT...)
                 </Text>
                 <Text style={styles.topicLine}>
-                  • smartparking/alert (gas_alert, flame_alert)
+                  • smartparking/alert (gas_alert, flame_alert, ai_fire_alert, ai_level, ai_fire_prob)
                 </Text>
                 <Text style={styles.topicLine}>
                   • smartparking/command (gate: entry|exit|both, action: open|close)
@@ -530,7 +530,7 @@ export default function ManagementHubScreen() {
               </View>
             </View>
             <Text style={styles.itemMeta}>
-              Khi có cảnh báo lửa hoặc khí gas từ ESP32 (khi App đang mở hoặc chạy ẩn), điện thoại sẽ tự bật thông báo kèm chuông & rung.
+              Khi có cảnh báo cháy từ TinyML AI, cảm biến lửa hoặc khí gas trên ESP32 (khi App đang mở hoặc chạy ẩn), điện thoại sẽ tự bật thông báo kèm chuông &amp; rung.
             </Text>
             <Pressable
               onPress={async () => {

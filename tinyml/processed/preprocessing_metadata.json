@@ -1,0 +1,119 @@
+{
+  "dataset1": {
+    "raw_rows": 62630,
+    "removed_synthetic_cold_sessions": 30738,
+    "removed_high_tvoc_non_alarm_anomalies": 1429,
+    "removed_outside_dht11_range": 1116,
+    "cleaned_rows": 29347,
+    "class_counts": {
+      "0": 7217,
+      "1": 22130
+    }
+  },
+  "dataset2": {
+    "num_files": 8,
+    "per_file_rows": {
+      "carton_1.csv": 330,
+      "carton_2.csv": 456,
+      "clothing_1.csv": 918,
+      "clothing_2.csv": 2299,
+      "electrical_1.csv": 1140,
+      "electrical_2.csv": 991,
+      "electrical_3.csv": 2689,
+      "electrical_4.csv": 2974
+    },
+    "raw_rows": 11797,
+    "raw_status_counts": {
+      "0": 2831,
+      "1": 6665,
+      "2": 2301
+    },
+    "removed_outside_dht11_range": 0,
+    "cleaned_rows": 11797,
+    "class_counts": {
+      "0": 9496,
+      "1": 2301
+    }
+  },
+  "merged_and_scaled": {
+    "merged_rows_before_cleaning": 41144,
+    "removed_missing_rows": 0,
+    "label_conflicts": 0,
+    "removed_duplicate_rows": 4416,
+    "raw_tvoc_min": 0.0,
+    "raw_tvoc_max": 39155.0,
+    "tvoc_cap_quantile": 0.95,
+    "tvoc_cap_value_ppb": 2147.0,
+    "tvoc_capped_rows": 1835,
+    "final_rows": 36728,
+    "final_class_counts": {
+      "0": 12861,
+      "1": 23867
+    },
+    "final_class_ratio": {
+      "0": 0.3502,
+      "1": 0.6498
+    },
+    "scaler_params": {
+      "feature_range": [
+        0.0,
+        4095.0
+      ],
+      "data_min_ppb": 0.0,
+      "data_max_ppb": 2147.0,
+      "scale_factor": 1.9073125291103865
+    },
+    "summary_by_class": {
+      "0": {
+        "Temperature": {
+          "min": 10.78,
+          "q25": 20.7,
+          "median": 23.5,
+          "q75": 26.03,
+          "max": 46.13
+        },
+        "Humidity": {
+          "min": 20.07,
+          "q25": 42.66,
+          "median": 49.09,
+          "q75": 60.2,
+          "max": 75.2
+        },
+        "Gas_Value": {
+          "min": 0.0,
+          "q25": 47.68,
+          "median": 185.01,
+          "q75": 370.02,
+          "max": 4095.0
+        }
+      },
+      "1": {
+        "Temperature": {
+          "min": 18.23,
+          "q25": 21.91,
+          "median": 24.65,
+          "q75": 26.37,
+          "max": 36.99
+        },
+        "Humidity": {
+          "min": 20.02,
+          "q25": 48.47,
+          "median": 51.74,
+          "q75": 53.72,
+          "max": 70.28
+        },
+        "Gas_Value": {
+          "min": 0.0,
+          "q25": 694.26,
+          "median": 2140.0,
+          "q75": 2410.84,
+          "max": 4095.0
+        }
+      }
+    }
+  },
+  "output_files": {
+    "dataset_csv": "processed\\smart_parking_fire_dataset.csv",
+    "scaler_joblib": "processed\\gas_minmax_scaler.joblib"
+  }
+}

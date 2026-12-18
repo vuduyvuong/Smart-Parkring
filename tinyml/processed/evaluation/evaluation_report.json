@@ -1,0 +1,36 @@
+{
+  "model_file": "smart_parking_fire.tflite",
+  "model_size_bytes": 3032,
+  "header_parity": true,
+  "topology": "3 -> 16 -> 8 -> 1 (Sigmoid)",
+  "test_samples": 7346,
+  "metrics": {
+    "train_accuracy": 0.9871,
+    "test_accuracy": 0.9856,
+    "precision_fire": 0.9901,
+    "recall_fire": 0.9876,
+    "f1_fire": 0.9889,
+    "roc_auc": 0.9985,
+    "false_alarm_rate_fpr_pct": 1.83,
+    "missed_fire_rate_fnr_pct": 1.24
+  },
+  "confusion_matrix": {
+    "TN": 2525,
+    "FP": 47,
+    "FN": 59,
+    "TP": 4715
+  },
+  "dead_relu_audit": [
+    {
+      "layer": 1,
+      "total_neurons": 16,
+      "dead_neurons": 0
+    },
+    {
+      "layer": 2,
+      "total_neurons": 8,
+      "dead_neurons": 1
+    }
+  ],
+  "esp32_scenarios_passed": "12/12"
+}

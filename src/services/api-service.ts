@@ -18,6 +18,8 @@ export interface BackendSessionItem {
   createdAtMs: number;
 }
 
+export type AIRiskLevel = 'SAFE' | 'WARNING' | 'FIRE';
+
 export interface BackendTelemetryLogItem {
   id: string;
   temperature: number | null;
@@ -25,6 +27,9 @@ export interface BackendTelemetryLogItem {
   gas: number | null;
   flame: boolean;
   gasAlert: boolean;
+  aiFireProb?: number | null;
+  aiLevel?: AIRiskLevel;
+  aiFireAlert?: boolean;
   createdAt: string;
   createdAtMs: number;
 }
@@ -41,14 +46,24 @@ export interface BackendEventItem {
   createdAtMs: number;
 }
 
+export type HardwareAlertType =
+  | 'GAS_ALERT'
+  | 'FLAME_ALERT'
+  | 'GAS_AND_FLAME_ALERT'
+  | 'AI_FIRE_ALERT'
+  | 'AI_AND_SENSOR_ALERT';
+
 export interface BackendAlertItem {
   id: string;
-  alertType: 'GAS_ALERT' | 'FLAME_ALERT' | 'GAS_AND_FLAME_ALERT';
+  alertType: HardwareAlertType;
   title: string;
   message: string;
   severity: 'High' | 'Critical';
   gasAlert: boolean;
   flameAlert: boolean;
+  aiFireAlert?: boolean;
+  aiFireProb?: number | null;
+  aiLevel?: AIRiskLevel;
   active: boolean;
   acknowledged: boolean;
   createdAt: string;
@@ -87,12 +102,18 @@ export interface BackendOverviewResponse {
     humidity: number | null;
     gas: number | null;
     flame: boolean | null;
+    ai_fire_prob?: number | null;
+    ai_level?: AIRiskLevel;
+    ai_fire_alert?: boolean;
     updatedAt: string | null;
     updatedAtMs: number;
   };
   alertState: {
     gas_alert: boolean;
     flame_alert: boolean;
+    ai_fire_alert?: boolean;
+    ai_level?: AIRiskLevel;
+    ai_fire_prob?: number | null;
     updatedAt: string | null;
     updatedAtMs: number;
   };
@@ -141,7 +162,16 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       },
     });
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      let errMsg = `HTTP ${response.status}`;
+      try {
+        const errBody = (await response.json()) as { error?: string };
+        if (errBody && typeof errBody.error === 'string' && errBody.error.trim()) {
+          errMsg = errBody.error.trim();
+        }
+      } catch {
+        // ignore JSON parse failure on error body
+      }
+      throw new Error(errMsg);
     }
     return (await response.json()) as T;
   } finally {
